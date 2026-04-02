@@ -32,7 +32,7 @@ def parse_input(input_str: str) -> dict:
 
     Returns a dict with keys: journal, volume, issue_no
     """
-    pattern = r'^([a-zA-Z]+)(\d{4})(?:no(\d+))?$'
+    pattern = r'^([a-zA-Z]+)(\d{4})(?:no(\d+(?:-\d+)?))?$'
     match = re.match(pattern, input_str.strip())
 
     if not match:
@@ -50,6 +50,25 @@ def parse_input(input_str: str) -> dict:
         "volume":   volume,
         "issue_no": issue_no,
     }
+
+
+def expand_issue_token(issue_token: str | None) -> list[str]:
+    if not issue_token:
+        return []
+
+    issue_token = issue_token.strip()
+    if "-" not in issue_token:
+        return [str(int(issue_token))] if issue_token.isdigit() else [issue_token]
+
+    start_str, end_str = issue_token.split("-", 1)
+    if start_str.isdigit() and end_str.isdigit():
+        start_num = int(start_str)
+        end_num = int(end_str)
+        if end_num < start_num:
+            start_num, end_num = end_num, start_num
+        return [str(number) for number in range(start_num, end_num + 1)]
+
+    return [issue_token]
 
 
 def find_journal_config(journal_name: str) -> tuple[str, dict] | None:
@@ -123,6 +142,18 @@ def build_url(base_url: str, pattern: str, volume: str, issue_no: str | None) ->
     return domain + filled
 
 
+def build_candidate_urls(base_url: str, pattern: str, volume: str, issue_no: str | None) -> list[str]:
+    urls = [build_url(base_url, pattern, volume, issue_no)]
+
+    if issue_no and "-" in issue_no:
+        for expanded_issue in expand_issue_token(issue_no):
+            expanded_url = build_url(base_url, pattern, volume, expanded_issue)
+            if expanded_url not in urls:
+                urls.append(expanded_url)
+
+    return urls
+
+
 def process(input_str: str) -> dict:
     logger.info("databaseScrape started for input=%s", input_str)
 
@@ -179,13 +210,17 @@ def process(input_str: str) -> dict:
         print(f"  {key:15}: {value}")
 
     # Step 3 – build and print the final URL
-    final_url = build_url(base_url, config["pattern"], parsed["volume"], parsed["issue_no"])
-    logger.info("Built final URL for journal=%s url=%s", parsed["journal"], final_url)
-    print(f"\nFinal URL        : {final_url}")
+    candidate_urls = build_candidate_urls(base_url, config["pattern"], parsed["volume"], parsed["issue_no"])
+    final_url = candidate_urls[0]
+    logger.info("Built %s candidate URL(s) for journal=%s primary_url=%s", len(candidate_urls), parsed["journal"], final_url)
+    print(f"\nCandidate URL(s) :")
+    for candidate_url in candidate_urls:
+        print(f"  {candidate_url}")
     return {
         "status": "matched",
         "journal": parsed["journal"],
         "url": final_url,
+        "urls": candidate_urls,
     }
 
 

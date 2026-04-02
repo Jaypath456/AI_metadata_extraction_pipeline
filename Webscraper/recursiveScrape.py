@@ -136,9 +136,7 @@ def crawl(url, base_domain, base_path, journal_name, visited, articles, depth=0)
         crawl(next_url, base_domain, base_path, journal_name, visited, articles, depth + 1)
 
 
-def scrape_from_database_url(folder_name, start_url, output_dir=None, results_dir=None):
-    logger.info("recursiveScrape started for folder=%s start_url=%s", folder_name, start_url)
-
+def crawl_from_start_url(folder_name, start_url):
     visited = set()
     articles = {}
 
@@ -158,6 +156,12 @@ def scrape_from_database_url(folder_name, start_url, output_dir=None, results_di
         )
 
     crawl(start_url, domain, base_path, folder_name, visited, articles)
+    return visited, articles
+
+
+def scrape_from_database_url(folder_name, start_url, output_dir=None, results_dir=None):
+    logger.info("recursiveScrape started for folder=%s start_url=%s", folder_name, start_url)
+    visited, articles = crawl_from_start_url(folder_name, start_url)
 
     if not articles:
         logger.warning("recursiveScrape found no articles for folder=%s start_url=%s", folder_name, start_url)
@@ -180,6 +184,88 @@ def scrape_from_database_url(folder_name, start_url, output_dir=None, results_di
     return {
         "raw_output_file": raw_output_file,
         "results_output_file": results_output_file,
+    }
+
+
+def scrape_from_database_urls(folder_name, start_urls, output_dir=None, results_dir=None):
+    candidate_urls = [url for url in start_urls if url]
+    if not candidate_urls:
+        logger.warning("recursiveScrape received no candidate URLs for folder=%s", folder_name)
+        return None
+
+    logger.info(
+        "recursiveScrape started for folder=%s with %s candidate URL(s)",
+        folder_name,
+        len(candidate_urls),
+    )
+
+    if len(candidate_urls) == 1:
+        return scrape_from_database_url(
+            folder_name,
+            candidate_urls[0],
+            output_dir=output_dir,
+            results_dir=results_dir,
+        )
+
+    combined_articles = {}
+    successful_urls = []
+
+    first_url = candidate_urls[0]
+    _, first_articles = crawl_from_start_url(folder_name, first_url)
+    if first_articles:
+        logger.info(
+            "recursiveScrape used combined-issue candidate for folder=%s start_url=%s article_count=%s",
+            folder_name,
+            first_url,
+            len(first_articles),
+        )
+        combined_articles.update(first_articles)
+        successful_urls.append(first_url)
+    else:
+        logger.info(
+            "recursiveScrape found no articles for combined-issue candidate folder=%s start_url=%s; trying expanded issue URLs",
+            folder_name,
+            first_url,
+        )
+        for start_url in candidate_urls[1:]:
+            _, articles = crawl_from_start_url(folder_name, start_url)
+            if not articles:
+                logger.warning(
+                    "recursiveScrape found no articles for expanded issue candidate folder=%s start_url=%s",
+                    folder_name,
+                    start_url,
+                )
+                continue
+            combined_articles.update(articles)
+            successful_urls.append(start_url)
+
+    if not combined_articles:
+        logger.warning(
+            "recursiveScrape found no articles for folder=%s after trying candidate URLs=%s",
+            folder_name,
+            candidate_urls,
+        )
+        return None
+
+    raw_output_file = write_raw_output(folder_name, combined_articles, output_dir=output_dir)
+    results_output_file = write_results_output(
+        folder_name,
+        combined_articles,
+        results_dir=results_dir,
+        page_id_mode="url_tail",
+    )
+    logger.info(
+        "recursiveScrape completed for folder=%s raw_output=%s results_output=%s article_count=%s successful_urls=%s",
+        folder_name,
+        raw_output_file,
+        results_output_file,
+        len(combined_articles),
+        successful_urls,
+    )
+    return {
+        "raw_output_file": raw_output_file,
+        "results_output_file": results_output_file,
+        "successful_urls": successful_urls,
     }
 
 

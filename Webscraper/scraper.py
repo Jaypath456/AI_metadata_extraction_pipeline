@@ -195,15 +195,27 @@ def load_dois_from_crossref_result(result_file):
     with open(result_file, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    dois = []
+    doi_entries = []
     for section in data.get("sections", {}).values():
         doi = section.get("doi")
         if doi:
-            dois.append(doi.strip())
+            doi_entries.append(
+                {
+                    "doi": doi.strip(),
+                    "issue": str(section.get("issue") or "").strip(),
+                }
+            )
 
-    unique_dois = list(dict.fromkeys(dois))
-    logger.info("Loaded %s unique DOI(s) from %s", len(unique_dois), result_file)
-    return unique_dois
+    unique_entries = []
+    seen_dois = set()
+    for entry in doi_entries:
+        doi = entry["doi"]
+        if doi not in seen_dois:
+            unique_entries.append(entry)
+            seen_dois.add(doi)
+
+    logger.info("Loaded %s unique DOI(s) from %s", len(unique_entries), result_file)
+    return data, unique_entries
 
 
 def article_sort_key(item):
@@ -228,23 +240,111 @@ def extract_page_id_from_url(url):
 def build_page_entry(url, metadata, page_id):
     volume = metadata.get("volume")
     issue = metadata.get("issue")
-
-    return {
+    page_entry = {
         "id": page_id,
         "native": metadata.get("first_page") or "",
-        "section": [
-            int(volume) if str(volume).isdigit() else volume or "",
-            int(issue) if str(issue).isdigit() else issue or "",
-        ],
     }
 
+    if volume or issue:
+        page_entry["section"] = [
+            int(volume) if str(volume).isdigit() else volume or "",
+            int(issue) if str(issue).isdigit() else issue or "",
+        ]
 
-def format_articles_as_sections(articles, page_id_mode="sequential"):
+    return page_entry
+
+
+def normalize_issue_value(value):
+    if value is None:
+        return ""
+
+    value = str(value).strip()
+    if not value:
+        return ""
+
+    return str(int(value)) if value.isdigit() else value
+
+
+def derive_issue_list(articles, base_metadata=None):
+    if base_metadata:
+        issue_value = base_metadata.get("issue")
+        if isinstance(issue_value, list):
+            normalized = [normalize_issue_value(issue) for issue in issue_value]
+            normalized = [issue for issue in normalized if issue]
+            if normalized:
+                return normalized
+        elif issue_value:
+            normalized = normalize_issue_value(issue_value)
+            if normalized:
+                return [normalized]
+
+    issues = []
+    seen = set()
+    for metadata in articles.values():
+        issue = normalize_issue_value(metadata.get("issue"))
+        if issue and issue not in seen:
+            issues.append(issue)
+            seen.add(issue)
+
+    if issues:
+        return sorted(issues, key=lambda issue: (0, int(issue)) if issue.isdigit() else (1, issue.lower()))
+
+    return ["1"]
+
+
+def derive_issue_date_map(articles, issue_list, base_metadata=None):
+    if base_metadata and isinstance(base_metadata.get("issue_date"), dict):
+        issue_date = {
+            str(key): value
+            for key, value in base_metadata["issue_date"].items()
+            if value
+        }
+        if issue_date:
+            return issue_date
+
+    issue_date = {}
+    for issue in issue_list:
+        for metadata in articles.values():
+            article_issue = normalize_issue_value(metadata.get("issue")) or "1"
+            if article_issue != issue:
+                continue
+
+            value = (
+                metadata.get("publication_date")
+                or metadata.get("online_date")
+                or metadata.get("year")
+                or ""
+            )
+            value = str(value).strip()
+            if value:
+                issue_date[issue] = value
+                break
+
+    return issue_date
+
+
+def derive_journal_title(folder_name, articles, base_metadata=None):
+    if base_metadata:
+        title = (base_metadata.get("title") or "").strip()
+        if title:
+            return title
+
+    for metadata in articles.values():
+        title = (metadata.get("journal_title") or "").strip()
+        if title:
+            return title
+
+    return folder_name
+
+
+def format_articles_as_sections(folder_name, articles, page_id_mode="sequential", base_metadata=None):
     pages = []
     sections = {}
+    issue_list = derive_issue_list(articles, base_metadata=base_metadata)
 
     for index, (url, metadata) in enumerate(sorted(articles.items(), key=article_sort_key), 1):
         authors = metadata.get("authors") or []
+        issue = normalize_issue_value(metadata.get("issue")) or issue_list[0]
 
         if page_id_mode == "url_tail":
             page_id = extract_page_id_from_url(url)
@@ -259,6 +359,7 @@ def format_articles_as_sections(articles, page_id_mode="sequential"):
             "doi": metadata.get("doi") or "",
             "external_url": metadata.get("article_url") or url,
             "authors": authors,
+            "issue": issue,
         }
 
         sections[str(index)] = section
@@ -271,7 +372,16 @@ def format_articles_as_sections(articles, page_id_mode="sequential"):
             )
         )
 
-    return {"pages": pages, "sections": sections}
+    return {
+        "journalName": folder_name,
+        "volume": str((base_metadata or {}).get("volume") or next((metadata.get("volume") for metadata in articles.values() if metadata.get("volume")), "") or ""),
+        "title": derive_journal_title(folder_name, articles, base_metadata=base_metadata),
+        "issue": issue_list,
+        "issue_date": derive_issue_date_map(articles, issue_list, base_metadata=base_metadata),
+        "TOC": {},
+        "pages": pages,
+        "sections": sections,
+    }
 
 
 def write_raw_output(folder_name, articles, output_dir=None):
@@ -288,13 +398,18 @@ def write_raw_output(folder_name, articles, output_dir=None):
     return output_file
 
 
-def write_results_output(folder_name, articles, results_dir=None, page_id_mode="sequential"):
+def write_results_output(folder_name, articles, results_dir=None, page_id_mode="sequential", base_metadata=None):
     if results_dir is None:
         results_dir = DEFAULT_RESULTS_DIR
 
     os.makedirs(results_dir, exist_ok=True)
     result_file = os.path.join(results_dir, f"{folder_name}.json")
-    formatted_output = format_articles_as_sections(articles, page_id_mode=page_id_mode)
+    formatted_output = format_articles_as_sections(
+        folder_name,
+        articles,
+        page_id_mode=page_id_mode,
+        base_metadata=base_metadata,
+    )
 
     with open(result_file, "w", encoding="utf-8") as f:
         json.dump(formatted_output, f, indent=2, ensure_ascii=False)
@@ -336,24 +451,31 @@ def scrape_from_crossref_result(folder_name, result_file, output_dir=None, resul
         logger.warning("Webscraper skipped folder=%s because CrossRef result file does not exist", folder_name)
         return None
 
-    dois = load_dois_from_crossref_result(result_file)
-    if not dois:
+    crossref_data, doi_entries = load_dois_from_crossref_result(result_file)
+    if not doi_entries:
         logger.warning("Webscraper skipped folder=%s because no DOI values were found", folder_name)
         return None
 
     articles = {}
 
-    for doi in dois:
+    for entry in doi_entries:
+        doi = entry["doi"]
+        crossref_issue = entry["issue"]
         logger.info("Webscraper resolving DOI for folder=%s doi=%s", folder_name, doi)
         start_url = resolve_doi_url(doi)
         if not start_url:
             logger.warning("Webscraper could not resolve DOI for folder=%s doi=%s; recording null article", folder_name, doi)
-            articles[f"https://doi.org/{doi}"] = build_null_article_record(folder_name, doi, None)
+            null_article = build_null_article_record(folder_name, doi, None)
+            if crossref_issue:
+                null_article["issue"] = crossref_issue
+            articles[f"https://doi.org/{doi}"] = null_article
             continue
 
         article_data, is_article_page = inspect_article_url(start_url, folder_name)
         if is_article_page and article_data is not None:
             article_data["article_url"] = article_data.get("article_url") or start_url
+            if crossref_issue and not article_data.get("issue"):
+                article_data["issue"] = crossref_issue
             articles[start_url] = article_data
         else:
             logger.warning(
@@ -361,7 +483,10 @@ def scrape_from_crossref_result(folder_name, result_file, output_dir=None, resul
                 folder_name,
                 doi,
             )
-            articles[start_url] = build_null_article_record(folder_name, doi, start_url)
+            null_article = build_null_article_record(folder_name, doi, start_url)
+            if crossref_issue:
+                null_article["issue"] = crossref_issue
+            articles[start_url] = null_article
 
     if not articles:
         logger.warning("Webscraper found no article records for folder=%s after processing DOI list", folder_name)
@@ -373,6 +498,7 @@ def scrape_from_crossref_result(folder_name, result_file, output_dir=None, resul
         articles,
         results_dir=results_dir,
         page_id_mode="sequential",
+        base_metadata=crossref_data,
     )
     return {"raw_output_file": raw_output_file, "results_output_file": results_output_file}
 
