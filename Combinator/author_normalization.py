@@ -90,6 +90,12 @@ def extract_first_last(tokens):
     return tokens[0], tokens[-1]
 
 
+def extract_middle_tokens(tokens):
+    if len(tokens) <= 2:
+        return []
+    return tokens[1:-1]
+
+
 def compute_score(name1, name2):
     tokens_1 = normalize_name(name1)
     tokens_2 = normalize_name(name2)
@@ -116,6 +122,25 @@ def initials_compatible(first_1, first_2):
     if not first_1 or not first_2:
         return False
     return first_1[0] == first_2[0]
+
+
+def middle_tokens_compatible(tokens_1, tokens_2):
+    middle_1 = extract_middle_tokens(tokens_1)
+    middle_2 = extract_middle_tokens(tokens_2)
+
+    if not middle_1 or not middle_2:
+        return True
+
+    if len(middle_1) != len(middle_2):
+        return False
+
+    for left, right in zip(middle_1, middle_2):
+        if left == right:
+            continue
+        if left[0] != right[0]:
+            return False
+
+    return True
 
 
 def compute_match_details(name1, name2):
@@ -146,6 +171,7 @@ def compute_match_details(name1, name2):
         score >= THRESHOLD
         and last_score >= LAST_NAME_THRESHOLD
         and (first_score >= FIRST_NAME_THRESHOLD or initials_compatible(first_1, first_2))
+        and middle_tokens_compatible(tokens_1, tokens_2)
     )
 
     return {
