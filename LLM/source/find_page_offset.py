@@ -58,15 +58,15 @@ def get_page_offset(ocr_filepath, useLLM = False):
     last_entry = entries[-1]  
     ocr_text = last_entry.get("ocrText", "")
 
-    if not ocr_text: 
-        print(f"  Running OCR on last page ({last_entry.get('fileName', '')})...")
-        ocr_text = extract_text(last_entry.get("filePath", ""), preprocess=True)
+    # if not ocr_text: 
+    #     print(f"  Running OCR on last page ({last_entry.get('fileName', '')})...")
+    #     ocr_text = extract_text(last_entry.get("filePath", ""), preprocess=True)
 
-        if not ocr_text.strip():
-            print("  OCR returned empty text for last page.")
-            return None
+    #     if not ocr_text.strip():
+    #         print("  OCR returned empty text for last page.")
+    #         return None
 
-        last_entry["ocrText"] = ocr_text
+    #     last_entry["ocrText"] = ocr_text
 
     save_json(ocr_filepath, ocr_data) 
 
