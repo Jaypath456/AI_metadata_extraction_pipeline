@@ -34,7 +34,8 @@ def _call_llm(system_prompt, user_content, image_path=None):
 
     try: 
         response = client.chat.completions.create(
-            model="Qwen/Qwen3-Next-80B-A3B-Instruct",
+            # model="Qwen/Qwen3-Next-80B-A3B-Instruct",
+            model="Qwen/Qwen3.5-9B", 
             messages=[
                 {"role": "system", "content": system_prompt},
                 user_message
@@ -123,6 +124,7 @@ def is_new_article(ocr_text, image_path=None):
         "You are part of a development pipeline. "
         "Returning anything other than YES or NO will crash the pipeline.\n\n"
         "TASK: Is this the FIRST page of a new article in a journal?\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
         "A first page of a new article MUST have:\n"
         "  - An article title prominently displayed\n"
         "  - Author name(s) below the title\n"
@@ -143,7 +145,7 @@ def is_new_article(ocr_text, image_path=None):
 
     raw = _call_llm(
         system_prompt,
-        f"PAGE TEXT:\n-----------------\n{ocr_text}\n-----------------\n",
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision. Visual cues like large bold titles and author names below them are strong signals.\n\nPAGE TEXT:\n-----------------\n{ocr_text}\n-----------------\n",
         image_path=image_path
     )
 
@@ -163,6 +165,7 @@ def extract_article_fields(ocr_text, image_path=None):
     system_prompt = (
         "You are part of a development pipeline. "
         "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
         "TASK: Extract the article title and authors from the text below.\n\n"
         "RULES:\n"
         "  - Return ONLY a JSON object with keys: title, authors\n"
@@ -178,7 +181,7 @@ def extract_article_fields(ocr_text, image_path=None):
 
     raw = _call_llm(
         system_prompt,
-        f"ARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
         image_path=image_path
     )
 
@@ -219,6 +222,7 @@ def extract_metadata_fields(ocr_text, pending_fields, image_path=None):
     system_prompt = (
         "You are part of a development pipeline. "
         "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
         "TASK: Extract the following metadata from the journal text below:\n"
         f"{fields_list}\n\n"
         "RULES:\n"
@@ -233,7 +237,7 @@ def extract_metadata_fields(ocr_text, pending_fields, image_path=None):
 
     raw = _call_llm(
         system_prompt,
-        f"JOURNAL TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nJOURNAL TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
         image_path=image_path
     )
 
@@ -273,6 +277,7 @@ def extract_toc_page(ocr_text, image_path=None):
     system_prompt = (
         "You are part of a development pipeline. "
         "Returning anything other than YES or NO will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
         "TASK: Is this text a Table of Contents (TOC) page from a journal?\n\n"
         "A Table of Contents page MUST have:\n"
         "  - Multiple article or section titles listed one after another\n"
@@ -293,7 +298,7 @@ def extract_toc_page(ocr_text, image_path=None):
 
     raw = _call_llm(
         system_prompt,
-        f"JOURNAL TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
         image_path=image_path
     )
 
@@ -303,6 +308,7 @@ def get_article_page_numbers(ocr_text, image_path=None):
     system_prompt = (
         "You are part of a development pipeline. "
         "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
         "TASK: Extract all articles/entries from this Table of Contents text.\n\n"
         "For each entry extract:\n"
         "  - id: The full article title including author name if present\n"
@@ -318,7 +324,7 @@ def get_article_page_numbers(ocr_text, image_path=None):
 
     raw = _call_llm(
         system_prompt,
-        f"JOURNAL TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
         image_path=image_path
     )
 
@@ -328,6 +334,7 @@ def get_page_number(ocr_text, image_path=None):
     system_prompt = (
         "You are part of a development pipeline. "
         "Returning anything other than a number will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
         "TASK: What is the printed page number on this page?\n\n"
         "RULES:\n"
         "  - Return ONLY the page number as a single integer\n"
@@ -339,7 +346,7 @@ def get_page_number(ocr_text, image_path=None):
 
     raw = _call_llm(
         system_prompt,
-        f"PAGE TEXT:\n-----------------\n{ocr_text}\n-----------------\nPage number:\n",
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
         image_path=image_path
     )
 

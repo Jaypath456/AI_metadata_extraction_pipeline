@@ -40,11 +40,48 @@ def load_yaml(path):
         return yaml.safe_load(f)
 
 
-def save_yaml(data, path):
+
+def extract_issue_years(input_json):
+
+    issue_dates = input_json.get("issue_date", {})
+    years = set()
+
+    for value in issue_dates.values():
+        text = normalize_text(value)
+        match = re.search(r"\b(\d{4})\b", text)
+        if match:
+            years.add(int(match.group(1)))
+
+    if not years:
+        fallback = normalize_text(input_json.get("date", ""))
+        match = re.search(r"\b(\d{4})\b", fallback)
+        if match:
+            years.add(int(match.group(1)))
+
+    return sorted(years)
+
+
+def save_yaml(data, path, date_years=None):
     ensure_parent_dir(path)
+
+    # Build an ordered copy with 'date' first
+    ordered = {}
+
+    if date_years and len(date_years) == 1:
+        ordered["date"] = date_years[0]
+    elif date_years and len(date_years) > 1:
+        ordered["date"] = date_years
+    else:
+        ordered["date"] = ""
+
+    for key, value in data.items():
+        if key != "date":
+            ordered[key] = value
+
     with open(path, "w", encoding="utf-8") as f:
+        f.write("---\n")
         yaml.dump(
-            data,
+            ordered,
             f,
             Dumper=IndentNoAliasDumper,
             sort_keys=False,
@@ -84,8 +121,22 @@ def is_toc_enabled(input_json):
     toc_value = input_json.get("TOC", False)
     if isinstance(toc_value, str):
         return toc_value.strip().lower() == "true"
+    if isinstance(toc_value, dict):
+        # Return True only if at least one issue has TOC enabled
+        return any(bool(v) for v in toc_value.values())
     return bool(toc_value)
 
+def is_toc_enabled_for_issue(input_json, issue_key):
+    """Per-issue TOC check."""
+    toc_value = input_json.get("TOC", False)
+    if isinstance(toc_value, str):
+        return toc_value.strip().lower() == "true"
+    if isinstance(toc_value, dict):
+        issue_val = toc_value.get(str(issue_key), False)
+        if isinstance(issue_val, str):
+            return issue_val.strip().lower() == "true"
+        return bool(issue_val)
+    return bool(toc_value)
 
 def is_integer_native(native):
     native = normalize_text(native)
@@ -538,10 +589,11 @@ def build_sections(article_records, input_json):
         next_sid += 1
 
     toc_sid = None
-    if toc_enabled:
-        first_issue_sid = issue_key_to_sid[unique_issues[0]]
-        toc_sid = next_sid
-        next_sid += 1
+    issue_key_to_toc_sid = {}
+    for issue_key in unique_issues:
+        if is_toc_enabled_for_issue(input_json, issue_key):
+            issue_key_to_toc_sid[issue_key] = next_sid
+            next_sid += 1
 
     article_start_sid = next_sid
 
@@ -551,8 +603,9 @@ def build_sections(article_records, input_json):
         sid = issue_key_to_sid[issue_key]
         new_sections[sid] = build_issue_section(issue_key, input_json, volume_sid)
 
-    if toc_sid is not None:
-        new_sections[toc_sid] = build_toc_section(first_issue_sid)
+    for issue_key, toc_sid in issue_key_to_toc_sid.items():
+        issue_sid = issue_key_to_sid[issue_key]
+        new_sections[toc_sid] = build_toc_section(issue_sid)
 
     next_sid = article_start_sid
     for rec in article_records:
@@ -584,10 +637,13 @@ def build_sections(article_records, input_json):
         new_sections[next_sid] = new_sec
         next_sid += 1
 
+    first_toc_sid = next(iter(issue_key_to_toc_sid.values()), None)
+
     section_meta = {
         "volume": volume_sid,
         "issue_key_to_sid": issue_key_to_sid,
-        "toc": toc_sid,
+        "issue_key_to_toc_sid": issue_key_to_toc_sid,
+        "toc": first_toc_sid,
         "article_start": article_start_sid,
         "unique_issues": unique_issues,
     }
@@ -642,12 +698,13 @@ def build_page_to_article_sid_map(usable_articles, structure_pages):
 
 
 def build_front_matter_chain(section_meta):
-    toc_sid = section_meta["toc"]
-    first_issue_sid = section_meta["issue_key_to_sid"][section_meta["unique_issues"][0]]
     volume_sid = section_meta["volume"]
+    first_issue_key = section_meta["unique_issues"][0]
+    first_issue_sid = section_meta["issue_key_to_sid"][first_issue_key]
+    first_toc_sid = section_meta.get("issue_key_to_toc_sid", {}).get(first_issue_key)
 
-    if toc_sid is not None:
-        return [toc_sid, first_issue_sid, volume_sid]
+    if first_toc_sid is not None:
+        return [first_toc_sid, first_issue_sid, volume_sid]
 
     return [first_issue_sid, volume_sid]
 
@@ -776,13 +833,15 @@ def process_one_json(json_filename: str, keep_probable_matter: bool = False):
         input_json    = load_json(json_path)
         structure_yml = load_yaml(structure_path)
 
+        date_years = extract_issue_years(input_json)
+
         output = build_output(
             input_json=input_json,
             structure_yml=structure_yml,
             skip_probable_matter=not keep_probable_matter,
         )
 
-        save_yaml(output, output_path)
+        save_yaml(output, output_path, date_years=date_years)
         return output_path
 
     except Exception as e:
