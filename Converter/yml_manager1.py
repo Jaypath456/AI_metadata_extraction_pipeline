@@ -118,6 +118,20 @@ def is_toc_enabled(input_json):
     toc_value = input_json.get("TOC", False)
     if isinstance(toc_value, str):
         return toc_value.strip().lower() == "true"
+    if isinstance(toc_value, dict):
+        return any(bool(v) for v in toc_value.values())
+    return bool(toc_value)
+
+
+def is_toc_enabled_for_issue(input_json, issue_key):
+    toc_value = input_json.get("TOC", False)
+    if isinstance(toc_value, str):
+        return toc_value.strip().lower() == "true"
+    if isinstance(toc_value, dict):
+        issue_val = toc_value.get(str(issue_key), False)
+        if isinstance(issue_val, str):
+            return issue_val.strip().lower() == "true"
+        return bool(issue_val)
     return bool(toc_value)
 
 
@@ -407,8 +421,14 @@ def append_issue_sections(
 
     volume_sid        = get_volume_section_id(existing_sections)
     max_sid           = get_max_section_id(existing_sections)
-    toc_enabled       = is_toc_enabled(input_json)
+    
+    raw_issue = input_json.get("issue", "1")
+    if isinstance(raw_issue, list):
+        issue_key = normalize_text(raw_issue[0]) if raw_issue else "1"
+    else:
+        issue_key = normalize_text(raw_issue) or "1"
 
+    toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
     new_issue_sid     = max_sid + 1
     new_toc_sid       = (max_sid + 2) if toc_enabled else None
     article_start_sid = (max_sid + 3) if toc_enabled else (max_sid + 2)
