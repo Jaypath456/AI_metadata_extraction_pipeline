@@ -7,6 +7,9 @@ import pytesseract
 from PIL import Image
 from ollama import chat
 from datetime import datetime
+import subprocess
+import base64
+from PIL import Image as PILImage
 
 # ── In-memory log store ───────────────────────────────────────────────────────
 
@@ -103,7 +106,7 @@ configure_tesseract()
 
 def extract_text_tesseract(image_input, preprocess=False):
     image_obj = None
-    preprocess = False 
+    # preprocess = False 
 
     try: 
         if isinstance(image_input, str):
@@ -137,8 +140,54 @@ def extract_text_tesseract(image_input, preprocess=False):
         return ""
     
 
+import re
 
-OCR_MODEL = "deepseek-ocr"
+def is_scrap_ocr(text: str) -> bool:
+    """
+    Detects if OCR output contains too much noise/garbage.
+    Returns True if output looks like scrap.
+    """
+    if not text.strip():
+        return True
+
+    lines = text.strip().splitlines()
+    scrap_lines = 0
+    total_lines = 0
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        total_lines += 1
+
+        # ── Detect dot leader garbage ──
+        # Repeated characters like "eee", "EEE", "cece", "aaaa"
+        if re.search(r'(.)\1{3,}', stripped):  # same char 4+ times in a row
+            scrap_lines += 1
+            continue
+
+        # Long sequences of dots mixed with random chars
+        if re.search(r'[.\s]{5,}[a-z]{1,3}[.\s]{5,}', stripped, re.IGNORECASE):
+            scrap_lines += 1
+            continue
+
+        # High ratio of non-alphanumeric characters
+        total = len(stripped)
+        non_alpha = sum(1 for c in stripped if not c.isalnum() and c not in " ,.-:;'\"()[]&")
+        if total > 10 and (non_alpha / total) > 0.6:
+            scrap_lines += 1
+
+    if total_lines == 0:
+        return True
+
+    scrap_ratio = scrap_lines / total_lines 
+    print(f"    Scrap ratio: {scrap_ratio:.2f} ({scrap_lines}/{total_lines} lines)")
+    return scrap_lines >= 1  
+
+
+# OCR_MODEL = "deepseek-ocr"
+OCR_MODEL = "qwen3-vl:8b" 
+
 # from openai import OpenAI
 
 # client = OpenAI(
@@ -146,7 +195,7 @@ OCR_MODEL = "deepseek-ocr"
 #     base_url="https://api.together.xyz/v1"
 # )
 
-# # OCR_MODEL = "Qwen/Qwen3-Next-80B-A3B-Instruct"
+# OCR_MODEL = "Qwen/Qwen3-Next-80B-A3B-Instruct"
 
 def extract_text(image_input, preprocess=False) -> str:
     """
@@ -157,22 +206,34 @@ def extract_text(image_input, preprocess=False) -> str:
 
     # Tesseract check for empty page 
     ocr_output = extract_text_tesseract(image_input, preprocess=preprocess)
-    # print(ocr_output) 
+    
     if not ocr_output.strip():
-        print("Tesseract OCR returned empty text, falling back.")
-        return ocr_output
+        print("    Tesseract OCR returned empty text, falling back.") 
+        return ocr_output 
+    
+    
+    scrap = is_scrap_ocr(ocr_output)
+    print(f"    Scrap detection: {scrap}")  
+
+    if scrap: 
+        print("    Tesseract OCR output looks like scrap, falling back to vision LLM.")  
+    else: 
+        return ocr_output 
+    
+    # print(ocr_output) 
+    # if not ocr_output.strip():
+    #     print("Tesseract OCR returned empty text, falling back.")
+    #     return ocr_output 
 
     # ── Resolve image path ──
     if isinstance(image_input, str):
         if not os.path.exists(image_input):
             return ""
         image_path = image_input
-
     elif isinstance(image_input, Image.Image):
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             image_input.save(tmp.name)
             image_path = tmp.name
-
     else:
         return ""
 
@@ -182,24 +243,44 @@ def extract_text(image_input, preprocess=False) -> str:
 
     print(f"      Running OCR on {image_input} using model {OCR_MODEL}...") 
 
+    # prompt_text = "Extract the text in the image."            # For DeepSeek-ocr
+    prompt_text = "Extract all text from this image exactly as it appears. Return only the extracted text, no explanations."  # For Qwen3-vl
+
     try: 
-        # ── Call API ──
+
+        with open(image_path, "rb") as img_file:
+            b64_image = base64.b64encode(img_file.read()).decode("utf-8") 
+            
         # response = client.chat.completions.create(
         response = chat(
-            model=OCR_MODEL,
+            model=OCR_MODEL,  # deepseek-ocr
             messages=[
                 {
                     "role": "user",
-                    "content": "Extract the text in the image.",
-                    "images": [image_input] 
+
+                    # For API: content can be text + image_url 
+                    # "content": [
+                    #     {"type": "text", "text": prompt_text},
+                    #     {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_image}"}}
+                    # ]
+
+                    # For Ollama: content is a single string with embedded base64 image
+                    "content": prompt_text,
+                    "images":  [image_path]  
                 }
-            ]
+            ],
+            options={"temperature": 0},     # Works with Ollama 
+            # temperature=0,                  # Works with API 
+            # timeout=60       # Only works with API (not Ollama) # Set a timeout for the OCR operation 
+            keep_alive="1m"    # Only works with Ollama (not API) # Keep the container alive for 1 min to speed up subsequent OCR calls on the same journal 
         )
+        # return response.choices[0].message.content.strip() 
         return response.message.content.strip() 
     except Exception as e:
-        log_error("DeepSeek OCR", "OCR failed", image=str(image_input), journal=_current_journal, details=str(e))
-        print(f"    DeepSeek OCR error: {e}") 
-        return ocr_output 
+        log_error("OCR", "OCR failed", image=str(image_input), journal=_current_journal, details=str(e))
+        print(f"    OCR error: {e}") 
+        # return ocr_output 
+        return extract_text_tesseract(image_input, preprocess=preprocess)
 
 
 if __name__ == "__main__":

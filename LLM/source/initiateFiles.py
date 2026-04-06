@@ -43,11 +43,15 @@ def create_ocr_json(base_folder):
     folder_path = os.path.join(base_folder, "png")
 
     if not os.path.exists(folder_path):
-        print(f"Error: Folder '{folder_path}' does not exist.")
-        return
+        print(f"Error: Folder png '{folder_path}' does not exist.")
+
+        folder_path = os.path.join(base_folder, "tiff") 
+        if not os.path.exists(folder_path):
+            print(f"Error: Folder tiff '{folder_path}' does not exist.")
+            return
 
     # Collect valid image files
-    valid_extensions = ('.png', '.jpg', '.jpeg', '.tiff', '.bmp')
+    valid_extensions = ('.png', '.jpg', '.jpeg', '.tif','.tiff', '.bmp')
     files = [f for f in os.listdir(folder_path) if f.lower().endswith(valid_extensions)]
     files.sort()
 
@@ -63,7 +67,8 @@ def create_ocr_json(base_folder):
     # datetime_str = now.strftime("%Y%m%d_%H%M%S")
 
     # ── Check for existing temp file ──
-    json_filename = f"ocrData_{safe_model_name}_{journal_name}.json"
+    # json_filename = f"ocrData_{safe_model_name}_{journal_name}.json"
+    json_filename = f"ocrData_{journal_name}.json"
     results_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "temp")
     json_filepath = os.path.join(results_path, json_filename)
 
@@ -106,7 +111,8 @@ def create_ocr_json(base_folder):
     }
 
     # Create output JSON file 
-    json_filename = f"ocrData_{safe_model_name}_{journal_name}.json"
+    # json_filename = f"ocrData_{safe_model_name}_{journal_name}.json"
+    json_filename = f"ocrData_{journal_name}.json"
     results_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "temp") 
     json_filepath = os.path.join(results_path, json_filename) 
 
