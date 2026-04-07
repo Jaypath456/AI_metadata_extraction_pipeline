@@ -6,6 +6,13 @@ import argparse
 import logging
 from copy import deepcopy
 
+from Combinator.author_normalization import (
+    DEFAULT_DB_COLUMN,
+    DEFAULT_DB_TABLE,
+    get_db_connection,
+    normalize_authors_in_sections,
+)
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
 RESULTS_DIR = os.path.join(PROJECT_ROOT, "Combinator", "results")
@@ -38,6 +45,46 @@ def load_json(path):
 def load_yaml(path):
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def normalize_authors_before_yaml(input_json):
+    db_table = os.getenv("AUTHOR_NORMALIZATION_DB_TABLE", DEFAULT_DB_TABLE).strip()
+    db_column = os.getenv("AUTHOR_NORMALIZATION_DB_COLUMN", DEFAULT_DB_COLUMN).strip()
+
+    connection = None
+
+    try:
+        postgres_configured = bool(
+            os.getenv("DATABASE_URL")
+            or os.getenv("PGDATABASE")
+            or (os.getenv("PGHOST") and os.getenv("PGUSER"))
+        )
+
+        if not postgres_configured:
+            logging.info(
+                "Author normalization skipped: PostgreSQL environment is not configured"
+            )
+            return input_json
+
+        connection = get_db_connection()
+        logging.info(
+            "Author normalization enabled using PostgreSQL source table=%s column=%s",
+            db_table,
+            db_column,
+        )
+
+        return normalize_authors_in_sections(
+            input_json,
+            db_connection=connection,
+            table_name=db_table,
+            column_name=db_column,
+        )
+    except Exception as exc:
+        logging.warning("Author normalization failed, continuing without it: %s", exc)
+        return input_json
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 
@@ -832,6 +879,7 @@ def process_one_json(json_filename: str, keep_probable_matter: bool = False):
     try:
         input_json    = load_json(json_path)
         structure_yml = load_yaml(structure_path)
+        input_json = normalize_authors_before_yaml(input_json)
 
         date_years = extract_issue_years(input_json)
 

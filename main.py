@@ -10,7 +10,7 @@ from Converter.yml_manager import process_journal as convert_journal_result
 from CrossRef.extract import process_folder
 from Utilities.app_logging import setup_logging
 from Webscraper.databaseScrape import process as process_database_fallback
-from Webscraper.recursiveScrape import scrape_from_database_url
+from Webscraper.recursiveScrape import scrape_from_database_urls
 from Webscraper.scraper import scrape_from_crossref_result, scrape_without_crossref
 from LLM.ocr_pipeline import run_ocr_pipeline
 
@@ -148,9 +148,9 @@ def main() -> None:
                     folder.name,
                     fallback_result.get("url"),
                 )
-                scrape_from_database_url(
+                scrape_from_database_urls(
                     folder.name,
-                    fallback_result["url"],
+                    fallback_result.get("urls") or [fallback_result["url"]],
                     output_dir=str(webscraper_output_dir),
                     results_dir=str(webscraper_results_dir),
                 )

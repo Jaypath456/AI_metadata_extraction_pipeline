@@ -32,3 +32,23 @@ Input/
 ├── blj0143no1/
 └── ...
 ```
+
+Setup database
+
+Create table
+CREATE TABLE authors (
+id INT,
+author TEXT,
+hague_flag INT
+);
+
+import csv file with this config
+
+Format → CSV
+Header → ON
+Delimiter → ,
+Quote → "
+Escape → "
+
+add the connection url in the enviroment variable
+$env:DATABASE_URL = "postgresql://postgres:REAL_PASSWORD@localhost:5432/postgres"

@@ -1,5 +1,11 @@
 from difflib import SequenceMatcher
-from unidecode import unidecode 
+import unicodedata
+
+try:
+    from unidecode import unidecode
+except ImportError:
+    def unidecode(text):
+        return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
 SOURCE_PRIORITY = ["crossref", "webscraper", "llm"]
 
