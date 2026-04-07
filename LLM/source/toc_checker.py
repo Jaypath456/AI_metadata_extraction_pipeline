@@ -61,7 +61,7 @@ def ReturnResults(total_start, count, pages, folder_name="unknown"):
 
     return result_data 
 
-def check_toc(ocr_filepath, folder_path, max_page_scan=15): 
+def check_toc(ocr_filepath, folder_path, split_pages, max_page_scan=15): 
 
     valid_extensions = ('.png', '.jpg', '.jpeg', '.tiff', '.bmp')
     png_folder = os.path.join(folder_path, "png") 
@@ -71,6 +71,11 @@ def check_toc(ocr_filepath, folder_path, max_page_scan=15):
 
     total_files = len(files) 
     print(f"Found {total_files} images in folder: {os.path.basename(folder_path)}")
+
+    # ── Extract range from split_pages ── 
+    start_page = split_pages["start_page"]
+    end_page   = split_pages["end_page"]
+    print(f"  Scanning TOC for issue {split_pages['issue']}: pages {start_page} → {end_page}")
     
     pages = []
     total_start = time.time()
@@ -81,9 +86,18 @@ def check_toc(ocr_filepath, folder_path, max_page_scan=15):
     ocr_data = load_json(ocr_filepath) 
     entries = ocr_data.get("entries", []) 
 
-    for i, entry in enumerate(entries[:]): 
+    # ── Slice entries to issue range (1-based id → 0-based index) ──
+    start_index = start_page - 1
+    end_index   = end_page        # slice end is exclusive so no -1 needed
+    issue_entries = entries[start_index:end_index]
 
-        print(f"\nScanning page {i + 1}/{total_files} - {entry.get('fileName', 'unknown')}") 
+    # for i, entry in enumerate(entries[:]): 
+    for i, entry in enumerate(issue_entries):
+
+
+        # print(f"\nScanning page {i + 1}/{total_files} - {entry.get('fileName', 'unknown')}") 
+        # Correct
+        print(f"\nScanning page {start_page + i}/{end_page}...")
 
         file_path = entry.get("filePath", "")
         file_name = entry.get("fileName", "")
@@ -101,13 +115,20 @@ def check_toc(ocr_filepath, folder_path, max_page_scan=15):
             # Update ocrText in the entry for future use 
             entry["ocrText"] = ocr_text 
 
-        print(f"Checking for ToC on page {i + 1}...") 
+        print(f"Checking for ToC on page {start_page + i}...")
 
         start = time.time()
         llm_result = extract_toc_page(entry["ocrText"], image_path=file_path)    
         elapsed = round(time.time() - start, 2)
 
-        result = llm_result.strip().upper().split()[0] 
+        result = llm_result.strip().upper().split()
+        if not result:
+            print("    LLM returned empty response. Skipping page.")
+            continue
+
+        result = result[0]
+
+        # result = llm_result.strip().upper().split()[0] 
 
         print(f"LLM Result: {llm_result}") 
         print("Time taken:", elapsed) 
@@ -124,7 +145,7 @@ def check_toc(ocr_filepath, folder_path, max_page_scan=15):
         is_toc = result == "YES"
 
         pages.append({
-            "page"    : i + 1,
+            "page"    : start_page + i, 
             "file"    : file_name,
             "is_toc"  : is_toc,
             "response": llm_result, 
@@ -137,4 +158,7 @@ def check_toc(ocr_filepath, folder_path, max_page_scan=15):
 
         if count >= max_page_scan:  # Limit to first 10 pages for testing 
             return ReturnResults(total_start, count, pages, folder_name) 
+    
+    # NEWLY ADDED: CHECK 
+    return ReturnResults(total_start, count, pages, folder_name) 
 

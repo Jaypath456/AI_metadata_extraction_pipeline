@@ -5,7 +5,7 @@ import requests
 
 from .metadata_extractor import load_json, save_json
 from .ocr import extract_text
-from .llm import extract_article_fields
+from .llm import extract_article_fields, get_toc_articles
 from .verifier.verify_article_title import verify_article_title
 from .verifier.verify_article_authors import verify_article_authors
 
@@ -181,7 +181,6 @@ def extract_article_info(start_page, end_page, ocr_filepath):
     save_json(ocr_filepath, ocr_data)
 
     return result 
-
     
 
 def process_articles(articles, page_offset, ocr_filepath, metadata_filepath, issue_key="-1"): 
@@ -262,3 +261,200 @@ def process_articles(articles, page_offset, ocr_filepath, metadata_filepath, iss
     print(f"\n  {len(articles)} articles saved to: {metadata_filepath}")
 
     return "complete"  
+
+
+def extract_toc_articles_entries(ocr_filepath, toc_page_numbers, folder_path):
+    """
+    Extracts title, authors and page number for each article from TOC pages.
+
+    Returns:
+        list of dicts with title, authors, page — or None if nothing found
+    """
+    ocr_data = load_json(ocr_filepath)
+    entries  = ocr_data.get("entries", [])
+
+    # Combine OCR text from TOC pages
+    combined_ocr = ""
+    # toc_images = []
+    first_toc_image = None
+
+    for page_num in toc_page_numbers:
+        idx = page_num - 1
+        if idx < 0 or idx >= len(entries):
+            print(f"  NO Page {page_num} out of range. Skipping.")
+            continue
+
+        ocr_text = entries[idx].get("ocrText", "")
+        if ocr_text.strip():
+            combined_ocr += ocr_text + "\n"
+            # img_path = entries[idx].get("filePath")
+            # if img_path:
+            #     toc_images.append(img_path) 
+            print(f"  OK Loaded OCR for page {page_num} ({entries[idx].get('fileName', '')})")
+            if first_toc_image is None:
+                first_toc_image = entries[idx].get("filePath") 
+        else:
+            print(f"  NO No OCR text for page {page_num}")
+
+    if not combined_ocr.strip():
+        print("No OCR text found for TOC pages.")
+        return None
+
+    print("\nExtracting articles from TOC using LLM...")
+    # articles, raw = get_toc_articles(combined_ocr, image_paths=toc_images) 
+    articles, raw = get_toc_articles(combined_ocr, image_path=first_toc_image)  
+
+    if not articles:
+        print(f"  Failed to parse or empty response. Raw: {raw[:100]}")
+        return None
+
+    print(f"\n  Found {len(articles)} articles:")
+    for a in articles:
+        print(f"    {str(a.get('title', ''))[:60]} | authors: {a.get('authors')} | page: {a.get('page')}")
+
+    # Save to temp
+    folder_name   = os.path.basename(folder_path)
+    json_filename = f"articles_{folder_name}.json"
+    project_root  = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    output_path   = os.path.join(project_root, "temp", json_filename)
+
+    with open(output_path, "w") as f:
+        json.dump(articles, f, indent=2)
+
+    save_json(ocr_filepath, ocr_data)
+
+    return articles 
+
+def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key="-1"):
+
+    metadata = load_json(metadata_filepath)
+
+    # ── Don't reset — append to existing pages and sections ──
+    if "pages" not in metadata:
+        metadata["pages"] = []
+    if "sections" not in metadata:
+        metadata["sections"] = {}
+
+    # Start section key from after existing sections
+    section_offset = len(metadata["sections"])
+
+    for i, article in enumerate(articles):
+        native_page = str(article.get("page", ""))
+
+        start_file = int(article.get("page", 0)) + page_offset
+        if i < len(articles) - 1:
+            end_file = int(articles[i + 1].get("page", 0)) + page_offset - 1
+        else:
+            end_file = end_page
+
+        doi_result    = extract_article_doi(start_file, end_file, ocr_filepath)
+        external_link = get_external_link(doi_result["link"]) if doi_result else None
+
+        # Page id continues from existing pages
+        page_id = len(metadata["pages"]) + 1
+
+        metadata["pages"].append({
+            "id":     page_id,
+            "native": native_page
+        })
+
+        section_key = str(section_offset + i + 1)
+        section = {
+            "title":        article.get("title", "") or "",
+            "authors":      article.get("authors", []) or [],
+            "doi":          doi_result.get("doi", "") if doi_result else "",
+            "external_url": external_link or "",
+            "first_page":   start_file,
+            "last_page":    end_file,
+            "issue":        issue_key
+        }
+
+        metadata["sections"][section_key] = section
+
+        print(f"  [{i + 1}/{len(articles)}] {str(article.get('title', ''))[:60]}")
+        print(f"    Authors: {article.get('authors')}")
+        print(f"    Page: {native_page} | File: {start_file}-{end_file}")
+        print(f"    DOI: {doi_result.get('doi') if doi_result else 'N/A'}")
+
+    save_json(metadata_filepath, metadata)
+    print(f"\n  {len(articles)} articles saved to: {metadata_filepath}")
+
+    return metadata
+
+def extract_toc_articles_entries_sequence(ocr_filepath, toc_page_numbers, folder_path):
+    """
+    Extracts title, authors and page number from TOC pages one page at a time.
+    Combines results from all pages into a single list.
+
+    Returns:
+        list of dicts with title, authors, page — or None if nothing found
+    """
+    ocr_data = load_json(ocr_filepath)
+    entries  = ocr_data.get("entries", [])
+
+    all_articles = []
+
+    for page_num in toc_page_numbers:
+        idx = page_num - 1
+        if idx < 0 or idx >= len(entries):
+            print(f"  NO Page {page_num} out of range. Skipping.")
+            continue
+
+        ocr_text = entries[idx].get("ocrText", "")
+        img_path = entries[idx].get("filePath")
+
+        if not ocr_text.strip():
+            print(f"  NO No OCR text for page {page_num}")
+            continue
+
+        # print(f"\n  Extracting articles from TOC page {page_num}...")
+        # articles, raw = get_toc_articles(ocr_text, image_path=img_path if img_path else None)
+
+        print(f"\n  Extracting articles from TOC page {page_num}...")
+        articles = []
+        MAX_RETRIES = 3
+        for attempt in range(MAX_RETRIES):
+            articles, raw = get_toc_articles(ocr_text, image_path=img_path if img_path else None)
+            if articles:
+                break
+            print(f"  Attempt {attempt + 1}/{MAX_RETRIES} failed. Raw: {raw}") 
+
+        if not articles:
+            print(f"  NO No articles found on page {page_num} after {MAX_RETRIES} attempts. Skipping.")
+            continue
+
+        print(f"  OK Found {len(articles)} articles on page {page_num}")
+        for a in articles:
+            print(f"    {str(a.get('title', ''))[:60]} | authors: {a.get('authors')} | page: {a.get('page')}")
+
+        all_articles.extend(articles)
+
+    if not all_articles:
+        print("No articles found across all TOC pages.")
+        return None
+
+    # Deduplicate by title in case pages overlap
+    seen_titles = set()
+    unique_articles = []
+    for a in all_articles:
+        title = (a.get("title") or "").strip().lower()
+        if title and title not in seen_titles:
+            seen_titles.add(title)
+            unique_articles.append(a)
+        elif not title:
+            unique_articles.append(a)
+
+    print(f"\n  Total unique articles found: {len(unique_articles)}")
+
+    # Save to temp
+    folder_name   = os.path.basename(folder_path)
+    json_filename = f"articles_{folder_name}.json"
+    project_root  = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    output_path   = os.path.join(project_root, "temp", json_filename)
+
+    with open(output_path, "w") as f:
+        json.dump(unique_articles, f, indent=2)
+
+    save_json(ocr_filepath, ocr_data)
+
+    return unique_articles

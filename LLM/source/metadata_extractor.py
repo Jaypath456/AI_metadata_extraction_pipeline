@@ -27,12 +27,18 @@ from .verifier.verify_eissn import verify_eissn
 #     "issue": 'The issue number (e.g. "1")' 
 # }
 
-FIELD_DESCRIPTIONS = {
-    "volume": 'The volume number (e.g. "89"). May appear as "VOLUME 143"',
-    "date":   'The publication date (e.g. "January 2026")',
+# FIELD_DESCRIPTIONS = {
+#     "volume": 'The volume number (e.g. "89"). May appear as "VOLUME 143"',
+#     "date":   'The publication date (e.g. "January 2026")',
+#     "title":  'The full journal title (e.g. "The Modern Law Review")',
+#     # "issue":  'The issue number (e.g. "1"). May appear as "NUMBER 1" or "No. 1" or "Issue 1"',
+#     "issue":  'The issue number (e.g. "1"). May appear as "NUMBER 1", "No. 1", "Issue 1", or as a Roman numeral like "ISSUE I" or "ISSUE II". Extract only the number or roman numeral, not the word "ISSUE"',
+# }
+
+# Issue and Volume are been given by the client 
+FIELD_DESCRIPTIONS_NEW = {
     "title":  'The full journal title (e.g. "The Modern Law Review")',
-    # "issue":  'The issue number (e.g. "1"). May appear as "NUMBER 1" or "No. 1" or "Issue 1"',
-    "issue":  'The issue number (e.g. "1"). May appear as "NUMBER 1", "No. 1", "Issue 1", or as a Roman numeral like "ISSUE I" or "ISSUE II". Extract only the number or roman numeral, not the word "ISSUE"',
+    "date":   'The publication date (e.g. "January 2026")',
 }
 
 # Verifier for each field
@@ -58,7 +64,7 @@ def save_json(filepath, data):
         json.dump(data, f, indent=4, ensure_ascii=False)
 
 
-def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10):
+def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10, volume=None, Issue=None, start_page=None):
     """
     Iterates through pages in ocrData JSON, extracts metadata fields
     via a single LLM call per page (only requesting pending fields),
@@ -80,19 +86,27 @@ def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10):
 
     # Track which fields have been successfully verified
     verified_fields = {}
-    pending_fields = set(FIELD_DESCRIPTIONS.keys()) 
+    # pending_fields = set(FIELD_DESCRIPTIONS.keys()) 
+    pending_fields = set(FIELD_DESCRIPTIONS_NEW.keys()) 
 
     # Limit total pages to scan to avoid long runtimes, as currently this is development code and we want quick iterations.
     # total_pages = min(len(entries), MAX_PAGES) 
-    total_pages = MAX_PAGES 
+    # Determine start index — if start_page provided, find that entry
+    start_index = 0
+    if start_page is not None:
+        # start_page is 1-based page id, entries are 0-indexed
+        start_index = max(0, start_page - 1) 
+        print(f"  Starting metadata scan from page {start_page} (entry index {start_index})")
 
-    print(f"\n{'='*60}") 
+    total_pages = MAX_PAGES
+
+    print(f"\n{'='*60}")
     print(f"Metadata Extraction - {ocr_data.get('journalName', 'Unknown')}")
-    print(f"Pages available: {len(entries)} | Will scan up to: {total_pages}")
-    print(f"Fields to extract: {', '.join(pending_fields)}") 
-    print(f"{'='*60}\n")
+    print(f"Pages available: {len(entries)} | Scanning from: {start_index + 1} | Will scan up to: {MAX_PAGES} pages")
+    print(f"Fields to extract: {', '.join(pending_fields)}")
+    print(f"{'='*60}\n") 
 
-    for i, entry in enumerate(entries[:MAX_PAGES]):
+    for i, entry in enumerate(entries[start_index: start_index + MAX_PAGES]):
 
         # Stop if all fields are verified
         if not pending_fields:
@@ -122,7 +136,7 @@ def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10):
 
         # Build pending fields dict with only what we still need
         pending_descriptions = {
-            key: FIELD_DESCRIPTIONS[key] for key in pending_fields
+            key: FIELD_DESCRIPTIONS_NEW[key] for key in pending_fields 
         }
 
         # Single LLM call for all pending fields
@@ -139,20 +153,20 @@ def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10):
             is_valid, reason = verifier(value) 
 
             if is_valid:
-                # Convert roman numerals to digits for issue field
-                if field_name == "issue":
-                    ROMAN_TO_INT = {
-                        "I": "1", "II": "2", "III": "3", "IV": "4", "V": "5",
-                        "VI": "6", "VII": "7", "VIII": "8", "IX": "9", "X": "10",
-                        "XI": "11", "XII": "12"
-                    }
-                    value = ROMAN_TO_INT.get(str(value).strip().upper(), value)
+                # # Convert roman numerals to digits for issue field
+                # if field_name == "issue":
+                #     ROMAN_TO_INT = {
+                #         "I": "1", "II": "2", "III": "3", "IV": "4", "V": "5",
+                #         "VI": "6", "VII": "7", "VIII": "8", "IX": "9", "X": "10",
+                #         "XI": "11", "XII": "12"
+                #     }
+                #     value = ROMAN_TO_INT.get(str(value).strip().upper(), value)
 
-                verified_fields[field_name] = value
+                verified_fields[field_name] = value 
                 fields_to_remove.append(field_name) 
                 print(f"    OK {field_name} = \"{value}\" ({reason})")
             else:
-                print(f"    NO {field_name}: {reason}")
+                print(f"    NO {field_name}: {reason}") 
 
         # Remove verified fields from pending set
         for field_name in fields_to_remove:
@@ -161,17 +175,27 @@ def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10):
     # Update metadata JSON with verified fields
     for field_name, value in verified_fields.items():
         if field_name == "date":
-            issue_key = str(verified_fields.get("issue", "-1"))
+            issue_key = str(Issue) if Issue is not None else "-1"
             metadata["issue_date"][issue_key] = value
-        elif field_name == "issue":
-            # Store as list — append if not already present
-            if not isinstance(metadata["issue"], list):
-                metadata["issue"] = []
-            issue_str = str(value)
-            if issue_str not in metadata["issue"]:
-                metadata["issue"].append(issue_str)
+        # elif field_name == "issue":
+        #     # Store as list — append if not already present
+        #     if not isinstance(metadata["issue"], list):
+        #         metadata["issue"] = []
+        #     issue_str = str(value)
+        #     if issue_str not in metadata["issue"]:
+        #         metadata["issue"].append(issue_str)
         else:
             metadata[field_name] = value
+
+    if volume is not None:
+        metadata['volume'] = volume
+
+    if Issue is not None:
+        issue_str = str(Issue)
+        if not isinstance(metadata["issue"], list):
+            metadata["issue"] = []
+        if issue_str not in metadata["issue"]:
+            metadata["issue"].append(issue_str)
 
     save_json(metadata_filepath, metadata)
 
@@ -182,9 +206,9 @@ def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10):
     print(f"\n{'='*60}")
     print(f"EXTRACTION SUMMARY")
     print(f"{'='*60}")
-    print(f"  Verified: {len(verified_fields)}/{len(FIELD_DESCRIPTIONS)}")
+    print(f"  Verified: {len(verified_fields)}/{len(FIELD_DESCRIPTIONS_NEW)}")
 
-    for field_name in FIELD_DESCRIPTIONS:
+    for field_name in FIELD_DESCRIPTIONS_NEW:
         if field_name in verified_fields:
             print(f"    OK {field_name}: \"{verified_fields[field_name]}\"")
         else:

@@ -31,6 +31,7 @@ def get_last_native_page(structure_path):
     return last_native
     
 
+# OLD FUNCTION - DELETE LATER - REPLACED BY get_page_offset_from_split() WHICH USES SPLIT ISSUE DATA INSTEAD OF LLM 
 def get_page_offset(ocr_filepath, useLLM = False): 
     """
     Calculates the offset between file position and printed page number.
@@ -91,3 +92,22 @@ def get_page_offset(ocr_filepath, useLLM = False):
     print(f"  Page offset: {offset}")
 
     return offset 
+
+def get_page_offset_from_split(split_issue):
+    """
+    Calculates page offset from split_issue data.
+    offset = end_page (file id) - end_page_native (printed number)
+    """
+    end_page        = split_issue["end_page"]
+    end_page_native = split_issue["end_page_native"]
+
+    try:
+        offset = end_page - int(end_page_native)
+
+        print(f"\n  end_page (file id): {end_page}")
+        print(f"  end_page_native (printed): {end_page_native}")
+        print(f"  Page offset: {offset}")
+        return offset
+    except (ValueError, TypeError):
+        print(f"  Could not calculate offset — end_page_native '{end_page_native}' is not an integer")
+        return None

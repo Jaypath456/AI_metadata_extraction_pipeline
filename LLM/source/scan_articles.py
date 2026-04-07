@@ -4,6 +4,7 @@ from .ocr import extract_text
 from .llm import is_new_article, extract_article_fields
 from .article_extractor import extract_article_doi, get_external_link
 from .verifier.verify_article_title import verify_article_title
+from .verifier.verify_article_authors import verify_article_authors 
 
 
 # def load_json(filepath):
@@ -16,7 +17,7 @@ from .verifier.verify_article_title import verify_article_title
 #         json.dump(data, f, indent=4, ensure_ascii=False)
 
 
-def scan_articles(page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
+def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
     """
     Sequentially scans pages to detect article boundaries
     when no TOC is available.
@@ -33,9 +34,19 @@ def scan_articles(page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
     total_pages = ocr_data.get("totalPages", len(entries))
 
     metadata = load_json(metadata_filepath)
-    # metadata["articles"] = []
 
-    start_index = page_offset  # 0-based index for first article page
+    # ── Extract range from split_pages ──
+    start_page = split_pages["start_page"]
+    end_page   = split_pages["end_page"]
+    # page_offset = split_pages["end_page"] - int(split_pages["end_page_native"])
+
+    # 0-based indices
+    start_index = start_page - 1 
+    end_index   = end_page        # exclusive
+
+
+    # metadata["articles"] = []
+    # start_index = page_offset  # 0-based index for first article page
     article_boundaries = []    # List of page indices where new articles start
 
     print(f"\n{'='*60}")
@@ -47,7 +58,13 @@ def scan_articles(page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
     # Phase 1: Detect article boundaries
     print("Phase 1: Detecting article boundaries...\n")
 
-    for i in range(start_index, total_pages):
+    # for i in range(start_index, total_pages):
+
+    for i in range(start_index, end_index):
+        if i >= len(entries):
+            print(f"Reached end of entries at index {i}. Stopping scan.") 
+            break 
+
         entry = entries[i]
         file_name = entry.get("fileName", "")
         ocr_text = entry.get("ocrText", "")
@@ -79,66 +96,110 @@ def scan_articles(page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
     print(f"\n  Detected {len(article_boundaries)} article(s)")
 
     # Phase 1.5: Verify boundaries — only keep pages where a valid title is found
+    # Phase 1.5: Verify boundaries
     verified_boundaries = []
+    MAX_RETRIES = 3
 
     for boundary in article_boundaries:
         ocr_text = entries[boundary].get("ocrText", "")
-        extracted, raw = extract_article_fields(ocr_text, image_path=entries[boundary].get("filePath"))  
+        file_path = entries[boundary].get("filePath")
 
-        title_valid, _ = verify_article_title(extracted.get("title")) 
+        title_valid = False
+        extracted = {}
+
+        for attempt in range(MAX_RETRIES):
+            extracted, raw = extract_article_fields(ocr_text, image_path=file_path)
+            title_valid, _ = verify_article_title(extracted.get("title"))
+            if title_valid:
+                break
+            print(f"  Attempt {attempt + 1}/{MAX_RETRIES} failed for page {boundary + 1}")
 
         if title_valid:
             verified_boundaries.append(boundary)
             print(f"  OK Page {boundary + 1} verified as article start")
         else:
-            print(f"  NO Page {boundary + 1} filtered out (no valid title)")
+            print(f"  NO Page {boundary + 1} filtered out (no valid title after {MAX_RETRIES} attempts)")
 
     article_boundaries = verified_boundaries 
     print(f"\n  Verified {len(article_boundaries)} article(s)")
 
-    # Phase 2: Extract data for each article 
+
+    # Phase 2: Extract data for each article
     print(f"\nPhase 2: Extracting article data...\n")
 
+    MAX_RETRIES = 3
+
     for i, start_idx in enumerate(article_boundaries):
-        # End page is next article start - 1, or last page
         if i < len(article_boundaries) - 1:
             end_idx = article_boundaries[i + 1] - 1
         else:
-            end_idx = total_pages - 1
+            end_idx = end_index - 1 
 
-        start_page = start_idx + 1  # 1-based
-        end_page = end_idx + 1      # 1-based
-        native_page = str(start_page - page_offset) 
+        start_file  = start_idx + 1
+        end_file    = end_idx + 1
+        native_file = str(start_file - page_offset)
 
-        print(f"\n  [{i + 1}/{len(article_boundaries)}] Pages: {start_page} - {end_page}")
+        print(f"\n  [{i + 1}/{len(article_boundaries)}] Pages: {start_file} - {end_file}") 
 
-        # Extract title and authors from first page of article 
-        ocr_text = entries[start_idx].get("ocrText", "")
-        extracted, raw = extract_article_fields(ocr_text, image_path=entries[start_idx].get("filePath"))
-        print(f"    Title: {extracted.get('title', 'N/A')}")
+        ocr_text  = entries[start_idx].get("ocrText", "")
+        file_path = entries[start_idx].get("filePath")
+
+        result = {"title": None, "authors": None}
+
+        for attempt in range(MAX_RETRIES):
+            extracted, raw = extract_article_fields(ocr_text, image_path=file_path)
+
+            # Only update fields still missing
+            if not result["title"]:
+                title_val = extracted.get("title")
+                title_valid, _ = verify_article_title(title_val)
+                if title_valid:
+                    result["title"] = title_val
+
+            if not result["authors"]:
+                authors_val = extracted.get("authors")
+                authors_valid, _ = verify_article_authors(authors_val)
+                if authors_valid:
+                    result["authors"] = authors_val
+
+            print(f"    Attempt {attempt + 1}/{MAX_RETRIES} — title: {result['title'] is not None} | authors: {result['authors'] is not None}")
+
+            # Stop if both found
+            if result["title"] and result["authors"]:
+                break
+
+        print(f"    Title: {str(result.get('title', 'N/A'))[:60]}")
+        print(f"    Authors: {result.get('authors', 'N/A')}")
+
 
         # Extract DOI
-        doi_result = extract_article_doi(start_page, end_page, ocr_filepath) 
+        doi_result = extract_article_doi(start_file, end_file, ocr_filepath) 
 
         external_link = None
         if doi_result:
-            external_link = get_external_link(doi_result["link"])
+            external_link = get_external_link(doi_result["link"]) 
 
         metadata["pages"].append({
-            "id": i + 1,
-            "native": native_page 
+            "id":     i + 1,
+            "native": native_file
         })
 
+        # metadata["sections"][str(i + 1)] = {
+        #     "title":   result.get("title") or "",
+        #     "authors": result.get("authors") or [],
+        #     "issue":   issue_key
+        # }
+
         section = {
-            # "page": native_page,
-            # "startFile": start_page, 
-            # "endFile": end_page, 
-            "title": extracted.get("title", ""), 
-            "citation": "",
-            "description": "",
+            # "page": native_file,
+            "title":   result.get("title") or "",
+            # "citation": "",
+            # "description": "",
             "doi": doi_result.get("doi", "") if doi_result else "",
             "external_url": external_link or "",
-            "authors": extracted.get("authors", []) or [], 
+            "authors": result.get("authors") or [],
+            "first_page": start_file, 
+            "last_page": end_file, 
             "issue": issue_key
         }
 
@@ -147,4 +208,4 @@ def scan_articles(page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
     save_json(metadata_filepath, metadata)
     print(f"\n  {len(article_boundaries)} articles saved to: {metadata_filepath}")
 
-    return metadata
+    return metadata 

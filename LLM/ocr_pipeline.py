@@ -6,20 +6,33 @@ import json
 from datetime import datetime
 import argparse
 
-# # Allow running this file directly during testing
-# if __name__ == "__main__":
-#     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-# Importing necessary functions from other modules: 
-from .source.article_extractor import process_articles
-from .source.find_page_offset import get_page_offset
-from .source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
-from .source.metadata_extractor import extract_metadata
-from .source.scan_articles import scan_articles
-from .source.toc_checker import check_toc 
-from .source.llm import model_name 
-from .source.toc_extractor import get_toc_pages, extract_toc_articles 
-from .source.ocr import save_logs, set_journal
+# Handle both direct run and package import
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
+    from source.find_page_offset import get_page_offset, get_page_offset_from_split
+    from source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
+    from source.metadata_extractor import extract_metadata
+    from source.scan_articles import scan_articles
+    from source.toc_checker import check_toc
+    from source.llm import model_name
+    from source.toc_extractor import get_toc_pages, extract_toc_articles
+    from source.ocr import save_logs, set_journal
+    from source.split_issue_pages import SplitIssueCount
+    from source.metadata_extractor import load_json, save_json
+else:
+    from .source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
+    from .source.find_page_offset import get_page_offset, get_page_offset_from_split
+    from .source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
+    from .source.metadata_extractor import extract_metadata
+    from .source.scan_articles import scan_articles
+    from .source.toc_checker import check_toc
+    from .source.llm import model_name
+    from .source.toc_extractor import get_toc_pages, extract_toc_articles
+    from .source.ocr import save_logs, set_journal
+    from .source.split_issue_pages import SplitIssueCount
+    from .source.metadata_extractor import load_json, save_json
+    
 
 
 def initiate_temp_files(base_folder): 
@@ -36,15 +49,51 @@ def initiate_temp_files(base_folder):
     os.makedirs(results_path, exist_ok=True)  
 
     # Create OCR JSON file from the given base folder: 
-    ocr_fp = create_ocr_json(base_folder)  
+    ocr_fp = create_ocr_json(base_folder) 
 
     # Create metadata JSON file from the given base folder: 
-    metadata_fp = create_metadata_json(base_folder)
+    metadata_fp = create_metadata_json(base_folder) 
 
     return ocr_fp, metadata_fp 
 
 def has_toc(toc_pages) -> bool:
     return bool(toc_pages)
+
+
+def update_title_from_structure(base_folder, metadata_filepath):
+    """
+    Reads title from structure.yml and updates metadata if structure has a non-empty title.
+    Keeps existing metadata title if structure title is empty.
+    """
+    structure_path = os.path.join(base_folder, "structure.yml")
+    if not os.path.exists(structure_path):
+        print("  No structure.yml found — keeping existing title")
+        return
+
+    try:
+        import yaml
+        with open(structure_path, "r", encoding="utf-8") as f:
+            structure = yaml.safe_load(f)
+
+        structure_title = (structure.get("title") or "").strip()
+
+        if not structure_title:
+            print("  structure.yml has no title — keeping existing title")
+            return
+
+        metadata = load_json(metadata_filepath)
+        existing_title = (metadata.get("title") or "").strip()
+
+        print(f"  structure.yml title: \"{structure_title}\"")
+        print(f"  metadata title:      \"{existing_title}\"")
+
+        metadata["title"] = structure_title
+        save_json(metadata_filepath, metadata)
+        print(f"  Title updated to: \"{structure_title}\"")
+
+    except Exception as e:
+        print(f"  Failed to read structure.yml title: {e}")
+
 
 def run_ocr_pipeline(base_folder):  
 
@@ -122,6 +171,111 @@ def run_ocr_pipeline(base_folder):
 
     
     return metadata, output_filepath 
+
+
+def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath):
+
+    print(f"OCR pipeline Articles Metadata --- Received base_folder: {base_folder}") 
+
+    # Extract from split_pages
+    issue_num  = split_pages["issue"]
+    start_page = split_pages["start_page"]
+    end_page   = split_pages["end_page"]
+
+    # Set current journal for logging context
+    journal_name = os.path.basename(base_folder)
+    set_journal(journal_name) 
+
+    # Get Page Offset: The pages before Article Page Number 1 
+    page_offset = get_page_offset_from_split(split_pages)  
+    print(f"\nEstimated page offset: {page_offset}")  
+
+    # Extract and verify metadata: 
+    # def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10, volume=None, Issue=None, start_page=None):
+    metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset or 1, volume, issue_num, start_page)    # if page_offset is 0 
+    # metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset)   
+
+    # Table of Contents (ToC) checking process:
+    toc_results = check_toc(ocr_filepath, base_folder, split_pages, page_offset) 
+    # print("TOC Check Results:") 
+    # print(json.dumps(toc_results, indent=4)) 
+
+    # Get Page who has ToC: If not then return None 
+    toc_pages = get_toc_pages(toc_results) 
+
+    # Return in metadata if we have table of content
+    issue_key = str(split_pages["issue"])  # ← use split_pages issue, not issue_list[0]
+    metadata["TOC"][issue_key] = has_toc(toc_pages)  # ← merge, don't replace entire dict
+
+    with open(metadata_filepath, "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=4, ensure_ascii=False)
+
+    isCalculated = False
+
+    # Extracting Articles List from TOC pages: If toc_pages is None or empty, it will skip this step and return None
+    if toc_pages: 
+        print(f"\nTOC found on page(s): {toc_pages}") 
+
+        # Parse True if you want to use LLM for article extraction, False for regex-based extraction
+        # def extract_toc_articles_entries(ocr_filepath, toc_page_numbers, folder_path):
+        # articles = extract_toc_articles_entries(ocr_filepath, toc_pages, base_folder)    
+        articles = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages, base_folder) 
+        print("Extracted Articles from TOC:")
+        print(json.dumps(articles, indent=4))  
+
+        if articles:
+            metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key)
+            isCalculated = True 
+    
+    if not isCalculated:
+        print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
+        print("Not Implemented yet sequential scan ")
+        scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)  
+
+
+    # ----- END ----- 
+
+    print(f"\nExtracted Metadata for {journal_name}\n") 
+    # print(json.dumps(metadata, indent=4))  
+
+    return metadata  
+
+
+def ocr_pipeline_entry_point(base_folder, Issue = [], volume=None):  
+
+    start = time.time()
+    journal_name = os.path.basename(base_folder) 
+
+    print(f"\nStarting OCR pipeline for: {base_folder}") 
+
+    split_Pages = SplitIssueCount(Issue, base_folder); 
+
+    print(f"Split issues:\n{json.dumps(split_Pages, indent=2)}") 
+
+    # Initialize temp files and get their paths: 
+    ocr_filepath, metadata_filepath = initiate_temp_files(base_folder)
+        
+    for split_page in split_Pages:
+
+        metadata = ocr_pipeline_articles_metadata(base_folder, split_page, volume, metadata_filepath, ocr_filepath)   
+
+        # ── Update title from structure.yml after all issues processed ── 
+        update_title_from_structure(base_folder, metadata_filepath) 
+    
+    elapsed = round(time.time() - start, 2) 
+    hours = int(elapsed // 3600)
+    mins  = int((elapsed % 3600) // 60)
+    secs  = int(elapsed % 60) 
+    print(f"  OCR completed for {journal_name} in {elapsed} i.e. {hours:02d}:{mins:02d}:{secs:02d}") 
+
+    # Save to persistent output folder:
+    output_filepath = save_metadata_to_output(metadata_filepath, base_folder) 
+
+    # ── Save logs ──
+    log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+    journal_name = os.path.basename(base_folder)
+    save_logs(log_dir, journal_name)
+
 
 
 def run_all_journals(data_folder="Input"):
@@ -209,22 +363,65 @@ if __name__ == "__main__":
     # # All journals: 
     # run_all_journals("Input") 
 
+    # parser = argparse.ArgumentParser(description="JournalIndexing OCR Pipeline")
+    # parser.add_argument(
+    #     "journal",
+    #     nargs="?",
+    #     default="all",
+    #     help='Journal folder name or path (e.g. "ajil0120no1" or "Input/ajil0120no1") or "all" to run all'
+    # )
+
+    # args = parser.parse_args()
+
+    # if args.journal == "all": 
+    #     run_all_journals("../Input")
+    # else:
+    #     journal_path = args.journal.rstrip("/")
+    #     # Support: "ajil0120no1", "Input/ajil0120no1", "../Input/ajil0120no1"
+    #     if not os.path.exists(os.path.join(journal_path, "png")):
+    #         # Try prepending ../Input/ if path doesn't work directly
+    #         journal_path = os.path.join("../Input", os.path.basename(journal_path))
+    #     run_ocr_pipeline(journal_path)
+
+
+
     parser = argparse.ArgumentParser(description="JournalIndexing OCR Pipeline")
     parser.add_argument(
         "journal",
         nargs="?",
         default="all",
-        help='Journal folder name or path (e.g. "ajil0120no1" or "Input/ajil0120no1") or "all" to run all'
+        help='Journal folder name or path (e.g. "ajil0120no1") or "all" to run all'
+    )
+    parser.add_argument(
+        "--issue",
+        nargs="+",
+        default=None,
+        help='Issue number(s) e.g. --issue 1 or --issue 1 2 3'
+    )
+    parser.add_argument(
+        "--volume",
+        default=None,
+        help='Volume number e.g. --volume 71'
     )
 
     args = parser.parse_args()
 
-    if args.journal == "all": 
-        run_all_journals("../Input")
+    if args.journal == "all":
+        run_all_journals("../Input") 
     else:
         journal_path = args.journal.rstrip("/")
-        # Support: "ajil0120no1", "Input/ajil0120no1", "../Input/ajil0120no1"
         if not os.path.exists(os.path.join(journal_path, "png")):
-            # Try prepending ../Input/ if path doesn't work directly
             journal_path = os.path.join("../Input", os.path.basename(journal_path))
-        run_ocr_pipeline(journal_path)
+
+        issue_list = [int(i) for i in args.issue] if args.issue else [1]
+        volume = int(args.volume) if args.volume else None 
+
+        print(f"  Running with issues: {issue_list}") 
+        print(f"  Running with volume: {volume}") 
+
+    ocr_pipeline_entry_point(journal_path, Issue=issue_list, volume=volume) 
+
+
+# python3 ocr_pipeline.py ../Input/anuaiclaw --issue 4
+# python3 ocr_pipeline.py ../Input/ambank --issue 2 3
+# python3 ocr_pipeline.py ../Input/ajil0120no1 --issue 1 2 3 4

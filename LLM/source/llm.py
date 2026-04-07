@@ -3,13 +3,12 @@ import re
 import base64
 import os 
 from ollama import chat  
-from openai import OpenAI
-
 from .ocr import log_error, _current_journal 
 
 model_name = "qwen3.5:9b" 
 safe_model_name = re.sub(r"[^A-Za-z0-9._-]+", "_", model_name)
 
+from openai import OpenAI
 client = OpenAI(
     api_key= "tgp_v1_ZE17Dd70YCHDqkfpkIbF3jndQ_MoG0jdt4dRRLzrPQE",
     base_url="https://api.together.xyz/v1"
@@ -34,15 +33,37 @@ def _call_llm(system_prompt, user_content, image_path=None):
 
     try: 
         response = client.chat.completions.create(
-            # model="Qwen/Qwen3-Next-80B-A3B-Instruct",
-            model="Qwen/Qwen3.5-9B", 
+        # response = chat( 
+            # model="Qwen/Qwen3.5-9B", 
+            model="Qwen/Qwen3.5-397B-A17B",
+            # model="openai/gpt-oss-120b",    # openai/gpt-oss-20b
+            # model=model_name,  
             messages=[
+                # For API Calls 
                 {"role": "system", "content": system_prompt},
                 user_message
-            ]
+
+                # # For Ollama Calls
+                # {"role": "system", "content": system_prompt},
+                # {
+                #     "role": "user", 
+                #     "content": user_content,
+                #     "images":  [image_path]  
+                # }
+            ],
+            # options={"temperature": 0},     # Works with Ollama 
+            # options={
+            #     # "temperature": 0,
+            #     "num_predict": 4096  # ← increase from default to handle large TOCs
+            # },
+            # temperature=0,                  # Works with API 
+            max_tokens=4096                 #  Works with API 
+            # timeout=60       # Only works with API (not Ollama) # Set a timeout for the OCR operation 
+            # keep_alive="1m"   # Only works with Ollama (not API) # Keep the container alive for 1 min to speed up subsequent OCR calls on the same journal 
         )
 
-        raw = response.choices[0].message.content.strip()
+        raw = response.choices[0].message.content.strip() 
+        # raw = response.message.content.strip() 
 
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
@@ -60,6 +81,49 @@ def _call_llm(system_prompt, user_content, image_path=None):
         )
         print(f"    LLM error: {e}")
         return ""
+
+
+def _call_llm_multiple_images(system_prompt, user_content, image_paths=None):
+    """
+    Internal helper to call the LLM with multiple images.
+    image_paths: list of file paths e.g. ["/path/a.png", "/path/b.png"]
+    """
+    # Filter to only existing files
+    valid_images = [p for p in (image_paths or []) if p and os.path.exists(p)]
+
+    try:
+        response = chat(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {
+                    "role":    "user",
+                    "content": user_content,
+                    "images":  valid_images  # ← list of paths
+                }
+            ],
+            keep_alive="1m"
+        )
+
+        raw = response.message.content.strip()
+
+        if raw.startswith("```"):
+            raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+            raw = raw.rsplit("```", 1)[0]
+            raw = raw.strip()
+
+        return raw
+    except Exception as e:
+        log_error(
+            "LLM",
+            "API call failed",
+            image=str(image_paths),
+            journal=_current_journal,
+            details=str(e)
+        )
+        print(f"    LLM error: {e}")
+        return ""
+    
 
     
 # def _call_llm(system_prompt, user_content, image_path=None): 
@@ -112,6 +176,60 @@ def _call_llm(system_prompt, user_content, image_path=None):
 
 #     return raw  
 
+# "You are part of a development pipeline. "
+#         "Returning anything other than valid JSON will crash the pipeline.\n\n"
+#         "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+#         "TASK: Extract all articles/entries from this Table of Contents text.\n\n"
+#         "For each entry extract:\n"
+#         "  - id: The full article title including author name if present\n"
+#         "  - page: The page number associated with that entry\n\n"
+
+def get_toc_articles(ocr_text, image_path=None):
+    """
+    Extract all articles from TOC with title, authors and page number.
+
+    Returns:
+        (list, str): (parsed list, raw LLM response)
+    """
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        "TASK: Extract all articles from this Table of Contents.\n\n"
+        "For each article extract:\n"
+        "  - title: The full article title as a string\n"
+        "  - authors: A list of author names, each as a string\n"
+        "  - page: The page number associated with that entry as an integer\n\n"
+        # "RULES:\n"
+        # "  - Return ONLY a JSON array of objects with keys: title, authors, page\n"
+        # "  - Use null for any field you cannot find\n"
+        # "  - Do NOT include journal name, volume, issue number, or section headers as entries\n"
+        # "  - Do NOT wrap in markdown code fences or add any explanation\n"
+        # "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT:\n"
+        '[{"title": "The Rise and Fall of International Law", "authors": ["John Smith"], "page": 1}]\n'
+    )
+
+    # raw = _call_llm_multiple_images(
+    #     system_prompt,
+    #     f"Below is the OCR text of the Table of Contents. The images of the same page is also attached — use BOTH.\n\nTOC TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+    #     image_paths=image_paths
+    # )
+    raw = _call_llm(
+        system_prompt,
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision. Visual cues like large bold titles and author names below them are strong signals.\n\nPAGE TEXT:\n-----------------\n{ocr_text}\n-----------------\n",
+        image_path=image_path 
+    )
+
+    try:
+        result = json.loads(raw)
+        if not isinstance(result, list):
+            result = []
+    except json.JSONDecodeError:
+        result = []
+
+    return result, raw
+
 def is_new_article(ocr_text, image_path=None):
     """
     Asks LLM if this page is the start of a new article.
@@ -150,6 +268,8 @@ def is_new_article(ocr_text, image_path=None):
     )
 
     return raw.strip().upper().startswith("YES") 
+
+
 
 def extract_article_fields(ocr_text, image_path=None):
     """
