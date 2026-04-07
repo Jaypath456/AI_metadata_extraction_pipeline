@@ -172,12 +172,12 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
         print(f"    Authors: {result.get('authors', 'N/A')}")
 
 
-        # Extract DOI
-        doi_result = extract_article_doi(start_file, end_file, ocr_filepath) 
+        # # Extract DOI
+        # doi_result = extract_article_doi(start_file, end_file, ocr_filepath) 
 
-        external_link = None
-        if doi_result:
-            external_link = get_external_link(doi_result["link"]) 
+        # external_link = None
+        # if doi_result:
+        #     external_link = get_external_link(doi_result["link"]) 
 
         metadata["pages"].append({
             "id":     i + 1,
@@ -195,11 +195,13 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
             "title":   result.get("title") or "",
             # "citation": "",
             # "description": "",
-            "doi": doi_result.get("doi", "") if doi_result else "",
-            "external_url": external_link or "",
+            # "doi": doi_result.get("doi", "") if doi_result else "",
+            "doi": "",
+            "external_url": "",
+            # "external_url": external_link or "",
             "authors": result.get("authors") or [],
-            "first_page": start_file, 
-            "last_page": end_file, 
+            "first_page": start_file - page_offset, 
+            "last_page": end_file - page_offset, 
             "issue": issue_key
         }
 

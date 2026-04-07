@@ -12,7 +12,8 @@ def fuzzy_score(a: str, b: str) -> float:
         return 1.0
     if not a or not b:
         return 0.0
-    return fuzz.token_sort_ratio(str(a), str(b)) / 100.0
+    return fuzz.token_sort_ratio(str(a).lower().strip(), str(b).lower().strip()) / 100.0
+    # return fuzz.token_sort_ratio(str(a), str(b)) / 100.0
 
 
 def exact_score(a, b) -> float:

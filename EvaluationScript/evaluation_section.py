@@ -1,7 +1,7 @@
 import json
 from difflib import SequenceMatcher
 from EvaluationScript.evaluation_structural import score_structural, print_structural_report
-
+import re
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
@@ -19,6 +19,12 @@ def similarity(a, b) -> float:
 
 def fuzzy_score(a: str, b: str) -> float:
     return similarity(a, b)
+
+def normalize_title(t: str) -> str:
+    t = t.lower().strip()
+    t = re.sub(r'[.,;:!?]', ' ', t)  # replace punctuation with space
+    t = re.sub(r'\s+', ' ', t).strip()
+    return t
 
 
 def exact_score(a, b) -> float:
@@ -152,6 +158,15 @@ def match_sections(gt_sections: dict, cand_sections: dict):
             continue
         gt_title = (gt_sec.get("title") or "").strip()
         if not gt_title:
+            # No title — add as unmatched to highlight it
+            matched.append({
+                "gt_key":           gt_key,
+                "gt_section":       gt_sec,
+                "cand_key":         None,
+                "cand_section":     None,
+                "match_type":       "unmatched",
+                "title_similarity": 0.0
+            })
             continue
 
         best_score    = 0.0
@@ -162,8 +177,16 @@ def match_sections(gt_sections: dict, cand_sections: dict):
             if cand_key in used_cand_keys:
                 continue
             cand_title      = (cand_sec.get("title") or "").strip()
-            score           = similarity(gt_title, cand_title)
-            contains        = (gt_title.lower() in cand_title.lower()) or (cand_title.lower() in gt_title.lower())
+
+
+            # score           = similarity(gt_title, cand_title)
+            # contains        = (gt_title.lower() in cand_title.lower()) or (cand_title.lower() in gt_title.lower())
+            # effective_score = max(score, 0.90 if contains else 0.0)
+
+            # Normalize for comparison only — originals kept for display
+            score    = similarity(normalize_title(gt_title), normalize_title(cand_title))
+            contains = (normalize_title(gt_title) in normalize_title(cand_title)) or \
+                       (normalize_title(cand_title) in normalize_title(gt_title))
             effective_score = max(score, 0.90 if contains else 0.0)
 
             if effective_score > best_score:

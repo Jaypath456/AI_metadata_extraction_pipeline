@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+import json 
 
 from Combinator.combine_results_v2 import combine_folder as combine_folder_results
 from Converter.yml_manager import process_journal as convert_journal_result
@@ -12,7 +13,7 @@ from Utilities.app_logging import setup_logging
 from Webscraper.databaseScrape import process as process_database_fallback
 from Webscraper.recursiveScrape import scrape_from_database_urls
 from Webscraper.scraper import scrape_from_crossref_result, scrape_without_crossref
-from LLM.ocr_pipeline import run_ocr_pipeline
+from LLM.ocr_pipeline import run_ocr_pipeline, ocr_pipeline_entry_point
 
 
 # def start_ocr_pipeline(folder_name, folder_path, llm_dir):
@@ -64,6 +65,26 @@ def wait_for_ocr_pipeline(folder_name, ocr_process):
         logging.warning("OCR pipeline stderr for folder=%s:\n%s", folder_name, stderr.strip())
 
 
+def load_llm_issue_volume(json_path="llm_issue_volume.json"):
+    """Loads the issue/volume mapping JSON."""
+    if not os.path.exists(json_path):
+        print(f"  llm_issue_volume.json not found at {json_path}")
+        return []
+    with open(json_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def get_issue_volume(journal_name, llm_data):
+    """
+    Looks up issue and volume for a given journal name.
+    Returns (issue_list, volume) or (None, None) if not found.
+    """
+    for entry in llm_data:
+        if entry.get("journal_name") == journal_name:
+            return entry.get("issue", [1]), entry.get("volume", None)
+    print(f"  ⚠ No entry found for '{journal_name}' in llm_issue_volume.json")
+    return None, None
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the Hein automation pipeline")
     parser.add_argument(
@@ -99,6 +120,10 @@ def main() -> None:
             print(f"Requested folder not found in Input: {target_folder}")
             return
         folders = [target_folder]
+
+
+    # Load JOURNALS issue/volume mapping data for LLM processing 
+    llm_data = load_llm_issue_volume("llm_issue_volume.json")
 
     for folder in folders:
         logging.info(
@@ -161,8 +186,15 @@ def main() -> None:
         # wait_for_ocr_pipeline(folder.name, ocr_process)
         print(f"Input Directory: {input_dir}, Folder: {folder.name}") 
         ocr_input_dir = os.path.join(input_dir, folder.name) 
-        print(f"Running OCR pipeline for folder: {ocr_input_dir}")
-        run_ocr_pipeline(ocr_input_dir) 
+
+        issue_list, volume = get_issue_volume(folder.name, llm_data)
+
+        if issue_list is None:
+            print(f"ERROR:  Skipping {folder.name} — not in llm_issue_volume.json") 
+        else: 
+            print(f"Running OCR pipeline for folder: {ocr_input_dir}")
+            print(f"  Issue: {issue_list} | Volume: {volume}")
+            ocr_pipeline_entry_point(ocr_input_dir, Issue=issue_list, volume=volume) 
         
         logging.info("Starting combinator for folder=%s after OCR wait", folder.name)
         combine_folder_results(folder.name)

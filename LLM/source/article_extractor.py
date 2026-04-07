@@ -347,8 +347,8 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         else:
             end_file = end_page
 
-        doi_result    = extract_article_doi(start_file, end_file, ocr_filepath)
-        external_link = get_external_link(doi_result["link"]) if doi_result else None
+        # doi_result    = extract_article_doi(start_file, end_file, ocr_filepath)
+        # external_link = get_external_link(doi_result["link"]) if doi_result else None
 
         # Page id continues from existing pages
         page_id = len(metadata["pages"]) + 1
@@ -362,10 +362,12 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         section = {
             "title":        article.get("title", "") or "",
             "authors":      article.get("authors", []) or [],
-            "doi":          doi_result.get("doi", "") if doi_result else "",
-            "external_url": external_link or "",
-            "first_page":   start_file,
-            "last_page":    end_file,
+            # "doi":          doi_result.get("doi", "") if doi_result else "",
+            "doi":          "",
+            # "external_url": external_link or "",
+            "external_url": "",
+            "first_page":   start_file - page_offset,
+            "last_page":    end_file - page_offset,
             "issue":        issue_key
         }
 
@@ -374,7 +376,7 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         print(f"  [{i + 1}/{len(articles)}] {str(article.get('title', ''))[:60]}")
         print(f"    Authors: {article.get('authors')}")
         print(f"    Page: {native_page} | File: {start_file}-{end_file}")
-        print(f"    DOI: {doi_result.get('doi') if doi_result else 'N/A'}")
+        # print(f"    DOI: {doi_result.get('doi') if doi_result else 'N/A'}")
 
     save_json(metadata_filepath, metadata)
     print(f"\n  {len(articles)} articles saved to: {metadata_filepath}")
@@ -452,7 +454,7 @@ def extract_toc_articles_entries_sequence(ocr_filepath, toc_page_numbers, folder
     project_root  = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     output_path   = os.path.join(project_root, "temp", json_filename)
 
-    with open(output_path, "w") as f:
+    with open(output_path, "w") as f: 
         json.dump(unique_articles, f, indent=2)
 
     save_json(ocr_filepath, ocr_data)

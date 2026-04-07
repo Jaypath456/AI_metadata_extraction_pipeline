@@ -5,6 +5,16 @@ import yaml
 import argparse
 import logging
 from copy import deepcopy
+import sys
+
+# 1. Move your path definitions UP here
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(BASE_DIR)
+
+# 2. Add the project root to the system path
+sys.path.append(PROJECT_ROOT)
+
+# 3. NOW you can safely import from Combinator
 
 from Combinator.author_normalization import (
     DEFAULT_DB_COLUMN,
@@ -48,12 +58,18 @@ def load_yaml(path):
 
 
 def normalize_authors_before_yaml(input_json):
+
+    print("Normalizing authors using PostgreSQL database (if configured)...") 
+
     db_table = os.getenv("AUTHOR_NORMALIZATION_DB_TABLE", DEFAULT_DB_TABLE).strip()
     db_column = os.getenv("AUTHOR_NORMALIZATION_DB_COLUMN", DEFAULT_DB_COLUMN).strip()
 
     connection = None
 
     try:
+
+        print(f"Checking PostgreSQL configuration for author normalization...") 
+        print(os.getenv("DATABASE_URL")        or os.getenv("PGDATABASE") or (os.getenv("PGHOST") and os.getenv("PGUSER")))
         postgres_configured = bool(
             os.getenv("DATABASE_URL")
             or os.getenv("PGDATABASE")
@@ -61,6 +77,7 @@ def normalize_authors_before_yaml(input_json):
         )
 
         if not postgres_configured:
+            print("PostgreSQL environment variables not fully configured. Skipping author normalization.") 
             logging.info(
                 "Author normalization skipped: PostgreSQL environment is not configured"
             )
@@ -80,6 +97,7 @@ def normalize_authors_before_yaml(input_json):
             column_name=db_column,
         )
     except Exception as exc:
+        print(f"Warning: Author normalization failed, continuing without it: {exc}")
         logging.warning("Author normalization failed, continuing without it: %s", exc)
         return input_json
     finally:
