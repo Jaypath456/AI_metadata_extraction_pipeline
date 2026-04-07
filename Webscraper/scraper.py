@@ -384,6 +384,13 @@ def format_articles_as_sections(folder_name, articles, page_id_mode="sequential"
     }
 
 
+def blank_results_dois(formatted_output):
+    for section in (formatted_output.get("sections") or {}).values():
+        if isinstance(section, dict) and "doi" in section:
+            section["doi"] = ""
+    return formatted_output
+
+
 def write_raw_output(folder_name, articles, output_dir=None):
     if output_dir is None:
         output_dir = DEFAULT_OUTPUT_DIR
@@ -410,6 +417,7 @@ def write_results_output(folder_name, articles, results_dir=None, page_id_mode="
         page_id_mode=page_id_mode,
         base_metadata=base_metadata,
     )
+    formatted_output = blank_results_dois(formatted_output)
 
     with open(result_file, "w", encoding="utf-8") as f:
         json.dump(formatted_output, f, indent=2, ensure_ascii=False)
