@@ -22,6 +22,19 @@ source env/bin/activate        # macOS/Linux
 pip install -r requirements.txt
 ```
 
+### Environment Variables
+
+Before running the project, you must set up your local API keys and model configurations. 
+
+1. Create a new file in the root directory of the project and name it `api_keys.local`.
+2. Open the file and add the following three variables (replace `your_api_key_here` with your actual API key) & (replace `your_base_url_here` with the base url):
+
+```text
+API_KEY=your_api_key_here
+BASE_URL=your_base_url_here
+MODEL_NAME=qwen3.5:9b
+```
+
 ## Input Data
 
 Place all journal folders inside a folder named `Input/` in the project root:

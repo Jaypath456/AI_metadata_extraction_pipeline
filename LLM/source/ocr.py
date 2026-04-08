@@ -185,15 +185,22 @@ def is_scrap_ocr(text: str) -> bool:
     return scrap_lines >= 1  
 
 
-# OCR_MODEL = "deepseek-ocr"
-OCR_MODEL = "qwen3-vl:8b" 
 
-# from openai import OpenAI
+from .llm import model_name, api_key, base_url
+
+# OCR_MODEL = "deepseek-ocr"
+# OCR_MODEL = "qwen3-vl:8b" 
+
+from openai import OpenAI
 
 # client = OpenAI(
 #     api_key="tgp_v1_ZE17Dd70YCHDqkfpkIbF3jndQ_MoG0jdt4dRRLzrPQE",
 #     base_url="https://api.together.xyz/v1"
 # )
+client = OpenAI(
+    api_key=api_key,
+    base_url=base_url
+)
 
 # OCR_MODEL = "Qwen/Qwen3-Next-80B-A3B-Instruct"
 
@@ -253,7 +260,8 @@ def extract_text(image_input, preprocess=False) -> str:
             
         # response = client.chat.completions.create(
         response = chat(
-            model=OCR_MODEL,  # deepseek-ocr
+            # model=OCR_MODEL,  # deepseek-ocr
+            model=model_name,   
             messages=[
                 {
                     "role": "user",

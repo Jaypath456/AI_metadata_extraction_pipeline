@@ -18,11 +18,12 @@ if os.path.exists(_keys_path):
 
 
 client = OpenAI(
-    api_key= os.getenv("BASETEN_API_KEY"),  
-    base_url=os.getenv("BASETEN_BASE_URL")
+    api_key= os.getenv("API_KEY"), 
+    base_url=os.getenv("BASE_URL") 
     # base_url="https://model-w7pgrn1w.api.baseten.co/environments/production/sync/v1"
 )
 
+model_name = os.getenv("MODEL_NAME")
 
 def _call_llm():
 
@@ -31,7 +32,7 @@ def _call_llm():
     try: 
         response = client.chat.completions.create(
 
-            model="placeholder",
+            model=model_name,
             messages=[
                 {
                     "role":"system",
@@ -43,7 +44,7 @@ def _call_llm():
                 }
             ],
             # temperature=0,                  # Works with API 
-            max_tokens=4096       
+
         )
 
         raw = response.choices[0].message.content.strip() 
@@ -62,6 +63,7 @@ def _call_llm():
 
 
 if __name__ == "__main__":
-    print(os.getenv("BASETEN_API_KEY")) 
-    print(os.getenv("BASETEN_BASE_URL"))
+    print(os.getenv("API_KEY")) 
+    print(os.getenv("BASE_URL"))
+    print(os.getenv("MODEL_NAME"))
     _call_llm() 

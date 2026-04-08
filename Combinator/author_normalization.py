@@ -234,11 +234,32 @@ def get_db_connection():
 
 
 def load_candidates_from_postgres(name, connection, table_name=DEFAULT_DB_TABLE, column_name=DEFAULT_DB_COLUMN):
+    print("SEARCHING", name)
     tokens = normalize_name(name)
+    print("After normalization", tokens)
     first_name, last_name = extract_first_last(tokens)
-
+    print("first and last names", first_name, last_name)
     if not last_name:
         return []
+
+    like_patterns = [f"%{t.lower()}%" for t in tokens]
+    filters = [f"lower({column_name}) LIKE %s" for _ in tokens]
+
+    dynamic_where = ""
+    if filters:
+        dynamic_where = " AND " + " AND ".join(filters)
+    
+    test_sql = f"""
+        SELECT DISTINCT {column_name}
+        FROM {table_name}   
+        WHERE {column_name} IS NOT NULL
+        {dynamic_where}
+        LIMIT %s
+    """
+    params = [*like_patterns, CANDIDATE_LIMIT]
+
+    print("query", test_sql)
+    print(params)
 
     exact_sql = f"""
         SELECT DISTINCT {column_name}
@@ -272,13 +293,19 @@ def load_candidates_from_postgres(name, connection, table_name=DEFAULT_DB_TABLE,
             print(f"    Candidate source: exact DB match ({len(exact_matches)})")
             return exact_matches
 
-        first_pattern = f"%{first_name[0]}%" if first_name else "%"
+        first_pattern = f"%{first_name}%" if first_name else "%"
         last_pattern = f"%{last_name}%"
+        print("firstname pattern", first_pattern)
+        print("lastname pattern", last_pattern)
 
-        cursor.execute(narrowed_sql, (last_pattern, first_pattern, CANDIDATE_LIMIT))
+        print("excuting query for ", last_pattern, first_pattern, CANDIDATE_LIMIT)
+        # cursor.execute(narrowed_sql, (last_pattern, first_pattern, CANDIDATE_LIMIT))
+        cursor.execute(test_sql, params)
+
         narrowed_matches = [row[0] for row in cursor.fetchall() if row and row[0]]
         if narrowed_matches:
             print(f"    Candidate source: narrowed DB query ({len(narrowed_matches)})")
+            print(narrowed_matches)
             return narrowed_matches
 
         cursor.execute(last_only_sql, (last_pattern, CANDIDATE_LIMIT))

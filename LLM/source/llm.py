@@ -6,9 +6,6 @@ from ollama import chat
 from .ocr import log_error, _current_journal 
 from openai import OpenAI
 
-model_name = "qwen3.5:9b" 
-safe_model_name = re.sub(r"[^A-Za-z0-9._-]+", "_", model_name)
-
 
 # 1. Add one more os.path.dirname() to reach the root 'INTEGRATED-HEIN' directory
 _keys_path = os.path.join(
@@ -26,9 +23,17 @@ if os.path.exists(_keys_path):
                 os.environ[key.strip()] = value.strip()
 
 
+
+# model_name = "qwen3.5:9b" 
+model_name = os.getenv("MODEL_NAME"),  
+api_key = os.getenv("API_KEY"), 
+base_url = os.getenv("API_KEY"), 
+safe_model_name = re.sub(r"[^A-Za-z0-9._-]+", "_", model_name)
+
+
 client = OpenAI(
-    api_key= os.getenv("BASETEN_API_KEY"),  
-    base_url=os.getenv("BASETEN_BASE_URL")
+    api_key= api_key,  
+    base_url=base_url
     # base_url="https://model-w7pgrn1w.api.baseten.co/environments/production/sync/v1"BASETEN_BASE_URL
     # base_url="https://api.together.xyz/v1"
 )
@@ -54,9 +59,11 @@ def _call_llm(system_prompt, user_content, image_path=None):
         response = client.chat.completions.create(
         # response = chat( 
             # model="Qwen/Qwen3.5-9B", 
-            model="placeholder",
+            # model="placeholder",
             # model="openai/gpt-oss-120b",    # openai/gpt-oss-20b
             # model=model_name,  
+            # model="Qwen/Qwen3.5-397B-A17B", 
+            model=model_name,
             messages=[
                 # For API Calls 
                 {"role": "system", "content": system_prompt},
