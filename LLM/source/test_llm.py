@@ -1,5 +1,7 @@
 import os 
-from openai import OpenAI
+# from openai import OpenAI
+from ollama import chat  
+import time 
 
 # The script and the keys file are in the exact same folder now
 _keys_path = os.path.join(
@@ -17,11 +19,11 @@ if os.path.exists(_keys_path):
                 os.environ[key.strip()] = value.strip()
 
 
-client = OpenAI(
-    api_key= os.getenv("API_KEY"), 
-    base_url=os.getenv("BASE_URL") 
-    # base_url="https://model-w7pgrn1w.api.baseten.co/environments/production/sync/v1"
-)
+# client = OpenAI(
+#     api_key= os.getenv("API_KEY"), 
+#     base_url=os.getenv("BASE_URL") 
+#     # base_url="https://model-w7pgrn1w.api.baseten.co/environments/production/sync/v1"
+# )
 
 model_name = os.getenv("MODEL_NAME")
 
@@ -30,7 +32,8 @@ def _call_llm():
     print("Calling LLM") 
 
     try: 
-        response = client.chat.completions.create(
+        # response = client.chat.completions.create(
+        response = chat(
 
             model=model_name,
             messages=[
@@ -47,7 +50,8 @@ def _call_llm():
 
         )
 
-        raw = response.choices[0].message.content.strip() 
+        # raw = response.choices[0].message.content.strip() 
+        raw = response.message.content.strip() 
 
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
@@ -66,4 +70,12 @@ if __name__ == "__main__":
     print(os.getenv("API_KEY")) 
     print(os.getenv("BASE_URL"))
     print(os.getenv("MODEL_NAME"))
+
+    start = time.time() 
     _call_llm() 
+
+    elapsed = round(time.time() - start, 2) 
+    hours = int(elapsed // 3600)
+    mins  = int((elapsed % 3600) // 60)
+    secs  = int(elapsed % 60) 
+    print(f"  Resopnse in {elapsed} i.e. {hours:02d}:{mins:02d}:{secs:02d}") 

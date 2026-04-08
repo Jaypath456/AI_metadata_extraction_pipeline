@@ -6,6 +6,7 @@ import time
 import logging
 import requests
 from tempfile import NamedTemporaryFile
+import argparse
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 results_folder = os.path.join(script_dir, "results")
@@ -587,8 +588,8 @@ def build_section_data(item):
         "doi": doi,
         "external_url": build_external_url(doi),
         "authors": extract_creators(item),
-        "first_page": first_page,
-        "last_page": last_page,
+        "first_page_native": first_page,
+        "last_page_native": last_page,
         # Default to "1" if Crossref returned no issue for this article
         "issue": item_issue if item_issue else "1",
     }
@@ -700,3 +701,32 @@ def process_folder(folder_name, folder_path):
         logger.exception("Failed while processing folder=%s path=%s", folder_name, folder_path)
         print(f"Error while processing {folder_name}. Check logs for details.")
         return False
+    
+
+if __name__ == "__main__": 
+
+
+    parser = argparse.ArgumentParser(description="JournalIndexing OCR Pipeline")
+    parser.add_argument(
+        "journal",
+        nargs="?",
+        default="ajil0120no1",
+        help=' path (e.g. "Input/ajil0120no1") '
+    )
+
+    args = parser.parse_args()
+    
+    # else:
+    journal_path = args.journal.rstrip("/")
+    if not os.path.exists(os.path.join(journal_path, "png")):
+        journal_path = os.path.join("../Input", os.path.basename(journal_path))
+
+    journal_name = os.path.basename(journal_path)
+
+    # ocr_pipeline_entry_point(journal_path, Issue=issue_list, volume=volume) 
+    process_folder(journal_name, journal_path) 
+
+
+# python3 ocr_pipeline.py ../Input/anuaiclaw --issue 4
+# python3 ocr_pipeline.py ../Input/ambank --issue 2 3
+# python3 ocr_pipeline.py ../Input/ajil0120no1 --issue 1 2 3 4

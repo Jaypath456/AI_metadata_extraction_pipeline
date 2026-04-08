@@ -114,9 +114,13 @@ def merge_single_section(group):
         "type": "",
         "citation": "",
         "description": "",
-        # "doi": "",
-        # "external_url": "",
-        "authors": []
+        "doi": "",
+        "external_url": "",
+        "authors": [],
+        "first_page":        None,
+        "last_page":         None,
+        "first_page_native": None,
+        "last_page_native":  None
     }
 
     # # For each field, take first non-empty by priority
@@ -127,19 +131,24 @@ def merge_single_section(group):
     #             section[field] = value
     #             break
 
-    # doi — no refinement needed
     for entry in group:
-        value = entry["data"].get("doi", "")
-        if value:
-            section["doi"] = value
-            break
+        if not section["doi"] and entry["data"].get("doi"):
+            section["doi"] = entry["data"]["doi"]
 
-    # title — refine to ASCII
-    for entry in group:
-        value = entry["data"].get("title", "")
-        if value:
-            section["title"] = refine_text(value)
-            break
+        if not section["title"] and entry["data"].get("title"):
+            section["title"] = refine_text(entry["data"]["title"])
+
+        if not section["first_page_native"] and entry["data"].get("first_page_native"):
+            section["first_page_native"] = entry["data"]["first_page_native"]
+
+        if not section["last_page_native"] and entry["data"].get("last_page_native"):
+            section["last_page_native"] = entry["data"]["last_page_native"]
+
+        if not section["first_page"] and entry["data"].get("first_page"):
+            section["first_page"] = entry["data"]["first_page"]
+
+        if not section["last_page"] and entry["data"].get("last_page"):
+            section["last_page"] = entry["data"]["last_page"]
 
     # Take authors from highest priority source that has them
     section["authors"] = []
@@ -178,6 +187,20 @@ def fill_empty_fields(base_section, new_section, source_name):
     # doi — fill if empty, no refinement needed
     if not base_section.get("doi", "") and new_section.get("doi", ""):
         base_section["doi"] = new_section["doi"]
+
+    # first_page / last_page — fill if empty
+    if not base_section.get("first_page") and new_section.get("first_page"):
+        base_section["first_page"] = new_section["first_page"]
+
+    if not base_section.get("last_page") and new_section.get("last_page"):
+        base_section["last_page"] = new_section["last_page"]
+
+    # first_page_native / last_page_native — fill if empty
+    if not base_section.get("first_page_native") and new_section.get("first_page_native"):
+        base_section["first_page_native"] = new_section["first_page_native"]
+
+    if not base_section.get("last_page_native") and new_section.get("last_page_native"):
+        base_section["last_page_native"] = new_section["last_page_native"]
 
     # For authors, take longest list
     base_authors = base_section.get("authors", []) or []
