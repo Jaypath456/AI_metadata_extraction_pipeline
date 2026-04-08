@@ -27,6 +27,7 @@ import re
 import sys
 from pathlib import Path
 from difflib import SequenceMatcher
+from unidecode import unidecode
 
 try:
     from rapidfuzz import fuzz
@@ -71,6 +72,7 @@ def normalize_name(name: str):
         return []
 
     name = str(name).lower().strip()
+    name = unidecode(name)       # ← Özsü → Ozsu, Ü → U etc.   # Database has author ['Ozsu, Umut'] and we had ['Umut Özsü'] which did not match. TO FIX this we used unidecode
     name = name.replace("'", "")
 
     if "," in name:
@@ -78,7 +80,7 @@ def normalize_name(name: str):
         if len(parts) >= 2:
             name = parts[1] + " " + parts[0]
 
-    name = re.sub(r"[^a-z\s]", "", name)
+    # name = re.sub(r"[^a-z\s]", "", name)
     return [token for token in name.split() if token]
 
 
