@@ -353,13 +353,10 @@ def build_creator_list(sec):
 
 
 def detect_new_json_format(input_json):
-    """
-    Returns True if sections carry their own first_page/issue fields
-    (new multi-issue format), False if a parallel pages array is used.
-    """
+
     sections = input_json.get("sections", {})
     for sec in sections.values():
-        if "first_page" in sec or "issue" in sec:
+        if "first_page_native" in sec or "issue" in sec:
             return True
     return False
 
@@ -385,23 +382,7 @@ def collect_unique_issues(input_json):
 
 
 def build_article_records_from_json(input_json, skip_probable_matter=True):
-    """
-    Supports both JSON formats:
 
-    NEW FORMAT: sections carry first_page, last_page, and issue directly.
-      - start_native comes from section["first_page"]
-      - end_native   comes from section["last_page"]  (may be null)
-      - issue_key    comes from section["issue"]
-      - If first_page is null/empty, the record is still included but
-        marked as page-unmappable (page_mappable=False). It will still
-        appear as a fully-populated section in the output YAML; it just
-        won't be assigned to any page range.
-
-    OLD FORMAT: a parallel pages array maps section order to native values.
-      - start_native comes from pages[idx]["native"]
-      - end_native   is always "" (old format has no last_page field)
-      - issue_key    defaults to "1"
-    """
     use_new_format = detect_new_json_format(input_json)
 
     json_sections = input_json.get("sections", {})
@@ -415,14 +396,13 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
             if skip_probable_matter and is_probably_noncontent(title_raw):
                 continue
 
-            # Allow null/missing first_page — record is still included,
-            # just flagged as having no page mapping.
-            raw_first_page = sec.get("first_page")
-            start_native = normalize_text(raw_first_page) if raw_first_page is not None else ""
 
-            # last_page drives overlap detection; null means no overlap check for this article.
-            raw_last_page = sec.get("last_page")
-            end_native = normalize_text(raw_last_page) if raw_last_page is not None else ""
+            raw_first_page_native = sec.get("first_page_native")
+            start_native = normalize_text(raw_first_page_native) if raw_first_page_native is not None else ""
+
+            # last_page_native drives overlap detection; null means no overlap check for this article.
+            raw_last_page_native = sec.get("last_page_native")
+            end_native = normalize_text(raw_last_page_native) if raw_last_page_native is not None else ""
 
             issue_key = normalize_text(sec.get("issue", "1"))
             creators = build_creator_list(sec)
@@ -440,7 +420,7 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
                 "old_sid": int(old_sid_str),
                 "start_native": start_native,
                 "end_native": end_native,
-                "page_mappable": bool(start_native),  # False when first_page is null
+                "page_mappable": bool(start_native), 
                 "issue_key": issue_key,
                 "title": title_raw,
                 "creator": creators,
@@ -486,7 +466,7 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
             records.append({
                 "old_sid": int(old_sid_str),
                 "start_native": start_native,
-                "end_native": "",  # old format has no last_page field
+                "end_native": "",  # old format has no last_page_native field
                 "page_mappable": True,
                 "issue_key": "1",  # old format: single issue
                 "title": title_raw,
@@ -518,7 +498,7 @@ def get_page_chain(page_obj):
     return []
 
 
-def build_native_to_first_page_id_map(structure_pages):
+def build_native_to_first_page_native_id_map(structure_pages):
     native_to_page_id = {}
     for p in structure_pages:
         native = normalize_text(p.get("native", ""))
@@ -548,14 +528,13 @@ def should_use_repeating_one_logic(article_records):
 
 
 def assign_article_start_pages_normal(article_records, structure_pages):
-    native_to_page_id = build_native_to_first_page_id_map(structure_pages)
+    native_to_page_id = build_native_to_first_page_native_id_map(structure_pages)
 
     result = []
     for rec in article_records:
         new_rec = deepcopy(rec)
 
         if not rec.get("page_mappable"):
-            # No first_page — include in sections but skip page assignment
             result.append(new_rec)
             continue
 
@@ -634,14 +613,7 @@ def assign_article_start_pages(article_records, structure_pages):
 
 
 def build_sections(article_records, input_json):
-    """
-    Builds the full sections dict for the output YAML.
 
-    All article records — including those with null first_page — receive a
-    new_sid and appear in the sections dict with their full metadata.
-    Records with no page mapping are wired to their issue section normally;
-    the pages array simply won't reference them.
-    """
     toc_enabled = is_toc_enabled(input_json)
     unique_issues = collect_unique_issues(input_json)
 
@@ -717,20 +689,6 @@ def build_sections(article_records, input_json):
 
 
 def build_page_to_article_sid_map(usable_articles, structure_pages):
-    """
-    Builds a mapping of page ID -> list of article section IDs.
-
-    Normal pages:  pid -> [article_sid]
-    Overlap pages: pid -> [incoming_sid, outgoing_sid]
-
-    Overlap rule: if article A's end_native (last_page) equals article B's
-    start_native (first_page), the physical page where they meet gets both
-    section IDs in the chain: [B_sid, A_sid] — incoming article first,
-    outgoing second. All other pages in A's range receive [A_sid] only.
-
-    Articles with no start_structure_id (null first_page) are excluded from
-    page mapping but still appear fully in the sections dict.
-    """
     mappable = [rec for rec in usable_articles if rec.get("start_structure_id") is not None]
 
     # pid -> [sid, ...]; shared/overlap pages have two entries
@@ -743,8 +701,6 @@ def build_page_to_article_sid_map(usable_articles, structure_pages):
             next_rec = mappable[idx + 1]
             end_id = next_rec["start_structure_id"] - 1
 
-            # Overlap check: does this article's last_page native match
-            # the next article's first_page native?
             a_end_native = rec.get("end_native", "")
             b_start_native = next_rec.get("start_native", "")
             if a_end_native and b_start_native and a_end_native == b_start_native:
@@ -762,16 +718,15 @@ def build_page_to_article_sid_map(usable_articles, structure_pages):
     return page_to_article_sids
 
 
-def build_front_matter_chain(section_meta):
+def build_issue_front_matter_chain(issue_key, section_meta):
+    """Returns the section chain for a non-numeric (boundary) page of a given issue."""
     volume_sid = section_meta["volume"]
-    first_issue_key = section_meta["unique_issues"][0]
-    first_issue_sid = section_meta["issue_key_to_sid"][first_issue_key]
-    first_toc_sid = section_meta.get("issue_key_to_toc_sid", {}).get(first_issue_key)
+    issue_sid = section_meta["issue_key_to_sid"][issue_key]
+    toc_sid = section_meta.get("issue_key_to_toc_sid", {}).get(issue_key)
 
-    if first_toc_sid is not None:
-        return [first_toc_sid, first_issue_sid, volume_sid]
-
-    return [first_issue_sid, volume_sid]
+    if toc_sid is not None:
+        return [toc_sid, issue_sid, volume_sid]
+    return [issue_sid, volume_sid]
 
 
 def build_article_chain(article_sids, article_issue_sid, section_meta):
@@ -810,20 +765,34 @@ def build_output(input_json, structure_yml, skip_probable_matter=True):
         new_sections, section_meta = build_sections(usable_articles, input_json)
         page_to_article_sids = build_page_to_article_sid_map(usable_articles, structure_pages)
 
-    toc_enabled = section_meta["toc"] is not None
-    front_matter_chain = build_front_matter_chain(section_meta)
+    unique_issues = section_meta["unique_issues"]
 
-    # Build lookup: new_sid -> article_issue_sid for page chain construction
+    # Build lookup: new_sid -> article_issue_sid
     sid_to_issue_sid = {}
     for rec in usable_articles:
         if "new_sid" not in rec:
             continue
-        issue_key = rec.get("issue_key", section_meta["unique_issues"][0])
-        article_issue_sid = section_meta["issue_key_to_sid"].get(
+        issue_key = rec.get("issue_key", unique_issues[0])
+        sid_to_issue_sid[rec["new_sid"]] = section_meta["issue_key_to_sid"].get(
             issue_key,
-            section_meta["issue_key_to_sid"][section_meta["unique_issues"][0]]
+            section_meta["issue_key_to_sid"][unique_issues[0]]
         )
-        sid_to_issue_sid[rec["new_sid"]] = article_issue_sid
+
+    # Build ordered (first_structure_page_id, issue_key) so boundary pages
+    # can be matched to the correct issue
+    issue_start_ids = []
+    for issue_key in unique_issues:
+        issue_articles = [
+            rec for rec in usable_articles
+            if rec.get("issue_key") == issue_key
+            and rec.get("start_structure_id") is not None
+        ]
+        if issue_articles:
+            first_id = min(rec["start_structure_id"] for rec in issue_articles)
+            issue_start_ids.append((first_id, issue_key))
+        else:
+            issue_start_ids.append((float("inf"), issue_key))
+    issue_start_ids.sort(key=lambda x: x[0])
 
     new_pages = []
     for p in structure_pages:
@@ -832,13 +801,23 @@ def build_output(input_json, structure_yml, skip_probable_matter=True):
         original_chain = get_page_chain(p)
         native_text = normalize_text(native)
 
-        if toc_enabled and not is_integer_native(native_text):
-            section_chain = front_matter_chain
+        if not is_integer_native(native_text):
+            # Non-numeric boundary page — find the issue that starts just after this pid
+            boundary_issue_key = unique_issues[0]
+            for start_id, ik in issue_start_ids:
+                if start_id > pid:
+                    boundary_issue_key = ik
+                    break
+            else:
+                if issue_start_ids:
+                    boundary_issue_key = issue_start_ids[-1][1]
+            section_chain = build_issue_front_matter_chain(boundary_issue_key, section_meta)
+
         elif pid in page_to_article_sids:
             article_sids = page_to_article_sids[pid]
-            # Use the primary (first/incoming) article's issue for the chain
             primary_issue_sid = sid_to_issue_sid.get(article_sids[0], section_meta["volume"])
             section_chain = build_article_chain(article_sids, primary_issue_sid, section_meta)
+
         else:
             section_chain = original_chain if original_chain else [VOLUME_SECTION_ID]
 
@@ -850,7 +829,6 @@ def build_output(input_json, structure_yml, skip_probable_matter=True):
 
     output["sections"] = dict(sorted(new_sections.items(), key=lambda kv: int(kv[0])))
     output["pages"] = new_pages
-
     output["series"] = normalize_text(input_json.get("volume", ""))
     output["title"] = normalize_text(input_json.get("title", output.get("title", "")))
     output["type"] = "default"

@@ -176,6 +176,190 @@ def normalize_text_list(values):
             cleaned.append(text)
     return cleaned
 
+def update_pages_sections(
+    structure_yml: dict,
+    result: dict,
+    records_by_issue: dict,
+    issue_keys: list,
+    input_json: dict,
+) -> dict:
+    output = deepcopy(result)                              # base from result (keeps appended sections)
+    pages = deepcopy(structure_yml.get("pages", []))      # pages from original structure_yml
+    if not pages:
+        return output
+
+    new_sections = result.get("sections", {})
+    volume_sid = get_volume_section_id(new_sections)
+
+    # ------------------------------------------------------------------ #
+    # 1. Build per-issue lookup using old max sid as the boundary
+    # ------------------------------------------------------------------ #
+    old_max_sid = get_max_section_id(structure_yml.get("sections", {"0": {}}))
+
+    sorted_new_sids = sorted(
+        (int(k), v) for k, v in new_sections.items()
+        if int(k) > old_max_sid
+    )
+
+    sid_iter = iter(sorted_new_sids)
+    issue_meta = {}
+
+    for issue_key in issue_keys:
+        toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
+        records = records_by_issue.get(issue_key, [])
+
+        try:
+            issue_sid, _ = next(sid_iter)
+        except StopIteration:
+            break
+
+        toc_sid = None
+        if toc_enabled:
+            try:
+                toc_sid, _ = next(sid_iter)
+            except StopIteration:
+                pass
+
+        articles = []
+        for rec in records:
+            try:
+                art_sid, _ = next(sid_iter)
+            except StopIteration:
+                break
+            articles.append({
+                "sid":              art_sid,
+                "first_page_native": str(rec["start_native"]),
+                "last_page_native":  str(rec["end_native"]),
+            })
+
+        issue_meta[issue_key] = {
+            "issue_sid": issue_sid,
+            "toc_sid":   toc_sid,
+            "articles":  articles,
+        }
+
+    # ------------------------------------------------------------------ #
+    # 2. Find the first page whose section list has exactly [volume_sid]
+    # ------------------------------------------------------------------ #
+    start_idx = None
+    for i, page in enumerate(pages):
+        sec_list = page.get("section", [])
+        if len(sec_list) == 1 and int(sec_list[0]) == volume_sid:
+            start_idx = i
+            break
+
+    if start_idx is None:
+        return output
+
+    # ------------------------------------------------------------------ #
+    # 3. Walk pages from start_idx, assigning section lists
+    # ------------------------------------------------------------------ #
+    def is_numeric(val):
+        try:
+            int(str(val).strip())
+            return True
+        except ValueError:
+            return False
+
+    def native_str(val):
+        return str(val).strip()
+
+    issue_key_iter    = iter(issue_keys)
+    current_issue_key = next(issue_key_iter, None)
+    current_issue_sid = None
+    current_toc_sid   = None
+    current_art_idx   = -1
+    current_article   = None
+    in_article        = False
+
+    for i in range(start_idx, len(pages)):
+        page     = pages[i]
+        sec_list = page.get("section", [])
+
+        if len(sec_list) > 1:
+            break  # already fully assigned — stop
+
+        if current_issue_key is None:
+            break  # no more issues — trailing pages, leave alone
+
+        meta              = issue_meta.get(current_issue_key, {})
+        current_issue_sid = meta.get("issue_sid")
+        current_toc_sid   = meta.get("toc_sid")
+        articles          = meta.get("articles", [])
+
+        native = native_str(page.get("native", ""))
+
+        if not is_numeric(native):
+            # ── Issue boundary page ──────────────────────────────────────
+            new_sec = []
+            if current_toc_sid is not None:
+                new_sec.append(current_toc_sid)
+            new_sec.append(current_issue_sid)
+            new_sec.append(volume_sid)
+            page["section"] = new_sec
+
+            current_art_idx = -1
+            current_article = None
+            in_article      = False
+
+        else:
+            # ── Numeric native page ──────────────────────────────────────
+            native_int = int(native)
+
+            # Try to start the next article if not currently in one
+            if not in_article or current_article is None:
+                next_idx = current_art_idx + 1
+                if next_idx < len(articles):
+                    candidate = articles[next_idx]
+                    fp = candidate["first_page_native"]
+                    if fp and is_numeric(fp) and int(fp) == native_int:
+                        current_art_idx = next_idx
+                        current_article = candidate
+                        in_article      = True
+
+            # Check if we've passed the end of the current article
+            if in_article and current_article:
+                lp = current_article["last_page_native"]
+                if lp and is_numeric(lp) and native_int > int(lp):
+                    next_idx = current_art_idx + 1
+                    if next_idx < len(articles):
+                        candidate = articles[next_idx]
+                        fp = candidate["first_page_native"]
+                        if fp and is_numeric(fp) and int(fp) == native_int:
+                            current_art_idx = next_idx
+                            current_article = candidate
+                            in_article      = True
+                        else:
+                            in_article      = False
+                            current_article = None
+                    else:
+                        # No more articles in this issue
+                        in_article        = False
+                        current_article   = None
+                        next_issue_key    = next(issue_key_iter, None)
+                        current_issue_key = next_issue_key
+                        break  # trailing page — leave alone
+
+            if in_article and current_article:
+                page["section"] = [current_article["sid"], current_issue_sid, volume_sid]
+
+            # Check if this was the last page of the last article in the issue
+            if (
+                in_article
+                and current_article
+                and current_article["last_page_native"]
+                and is_numeric(current_article["last_page_native"])
+                and native_int == int(current_article["last_page_native"])
+                and current_art_idx == len(articles) - 1
+            ):
+                next_issue_key    = next(issue_key_iter, None)
+                current_issue_key = next_issue_key
+                current_art_idx   = -1
+                current_article   = None
+                in_article        = False
+
+    output["pages"] = pages
+    return output
 
 def is_toc_enabled(input_json):
     toc_value = input_json.get("TOC", False)
@@ -260,36 +444,16 @@ def build_creator_list(sec):
 
 
 def detect_new_json_format(input_json):
-    """
-    Returns True if sections carry their own first_page/issue fields
-    (new format), False if a parallel pages array is used (old format).
-    """
+
     sections = input_json.get("sections", {})
     for sec in sections.values():
-        if "first_page" in sec or "issue" in sec:
+        if "first_page_native" in sec or "issue" in sec:
             return True
     return False
 
 
 def build_article_records_from_json(input_json, skip_probable_matter=True):
-    """
-    Supports both JSON formats.
 
-    NEW FORMAT: sections carry first_page, last_page, and issue directly.
-      - start_native comes from section["first_page"]
-      - end_native   comes from section["last_page"]  (may be null)
-      - issue_key    comes from section["issue"]
-      - If first_page is null, the record is still included with
-        page_mappable=False. It appears as a fully-populated section in
-        the output; it just has no page range assignment (this file does
-        not update pages anyway, so all records are treated equally here).
-
-    OLD FORMAT: a parallel pages array maps section order to native values.
-      - start_native comes from pages[idx]["native"]
-      - end_native   is always "" (old format has no last_page field)
-      - Records with an empty start_native are still included
-        (page_mappable=False) rather than being skipped.
-    """
     use_new_format = detect_new_json_format(input_json)
 
     json_sections = input_json.get("sections", {})
@@ -302,11 +466,11 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
             if skip_probable_matter and is_probably_noncontent(title_raw):
                 continue
 
-            raw_first_page = sec.get("first_page")
-            start_native = normalize_text(raw_first_page) if raw_first_page is not None else ""
+            raw_first_page_native = sec.get("first_page_native")
+            start_native = normalize_text(raw_first_page_native) if raw_first_page_native is not None else ""
 
-            raw_last_page = sec.get("last_page")
-            end_native = normalize_text(raw_last_page) if raw_last_page is not None else ""
+            raw_last_page_native = sec.get("last_page_native")
+            end_native = normalize_text(raw_last_page_native) if raw_last_page_native is not None else ""
 
             issue_key = normalize_text(sec.get("issue", "1"))
 
@@ -397,15 +561,19 @@ def get_volume_section_id(existing_sections: dict) -> int:
     return 1
 
 
-def build_new_issue_section(input_json: dict, volume_sid: int) -> dict:
-    issue_value = normalize_text(input_json.get("issue", ""))
+def build_new_issue_section(input_json: dict, volume_sid: int, issue_key: str) -> dict:
+    # Use per-issue date if available, fall back to top-level date
+    issue_date = normalize_text(
+        input_json.get("issue_date", {}).get(issue_key, "")
+        or input_json.get("date", "")
+    )
     return {
         "citation": "",
         "countries": ["", "", ""],
         "country_code": " ",
         "creator": [],
-        "date": normalize_text(input_json.get("date", "")),
-        "description": f"Issue {issue_value}" if issue_value else "",
+        "date": issue_date,
+        "description": f"Issue {issue_key}" if issue_key else "",
         "docket_num": "",
         "doi": "",
         "external_url": "",
@@ -422,6 +590,61 @@ def build_new_issue_section(input_json: dict, volume_sid: int) -> dict:
         "type": "issue",
         "type_num": "",
     }
+
+
+def append_issue_sections(
+    input_json: dict,
+    structure_yml: dict,
+    skip_probable_matter: bool = True,
+) -> dict:
+    output = deepcopy(structure_yml)
+    existing_sections: dict = output.get("sections", {})
+
+    if not existing_sections:
+        raise ValueError("structure.yml has no existing sections to append to.")
+
+    volume_sid = get_volume_section_id(existing_sections)
+    next_sid   = get_max_section_id(existing_sections) + 1
+
+    # Normalize issue field to always be a list
+    raw_issue = input_json.get("issue", "1")
+    if isinstance(raw_issue, list):
+        issue_keys = [normalize_text(i) for i in raw_issue if normalize_text(i)]
+    else:
+        issue_keys = [normalize_text(raw_issue)] if normalize_text(raw_issue) else ["1"]
+
+    # Pre-group article records by issue_key
+    all_records = build_article_records_from_json(
+        input_json=input_json,
+        skip_probable_matter=skip_probable_matter,
+    )
+    records_by_issue: dict = {}
+    for rec in all_records:
+        records_by_issue.setdefault(rec["issue_key"], []).append(rec)
+
+    new_sections: dict = {}
+
+    for issue_key in issue_keys:
+        toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
+
+        # 1. Issue section
+        issue_sid = next_sid
+        new_sections[issue_sid] = build_new_issue_section(input_json, volume_sid, issue_key)
+        next_sid += 1
+
+        # 2. TOC section (if enabled for this issue)
+        if toc_enabled:
+            new_sections[next_sid] = build_new_toc_section(issue_sid)
+            next_sid += 1
+
+        # 3. Articles belonging to this issue
+        for rec in records_by_issue.get(issue_key, []):
+            new_sections[next_sid] = build_new_article_section(rec, issue_sid)
+            next_sid += 1
+
+    merged = {**existing_sections, **new_sections}
+    output["sections"] = dict(sorted(merged.items(), key=lambda kv: int(kv[0])))
+    return output
 
 
 def build_new_toc_section(new_issue_sid: int) -> dict:
@@ -482,40 +705,47 @@ def append_issue_sections(
     if not existing_sections:
         raise ValueError("structure.yml has no existing sections to append to.")
 
-    volume_sid        = get_volume_section_id(existing_sections)
-    max_sid           = get_max_section_id(existing_sections)
-    
+    volume_sid = get_volume_section_id(existing_sections)
+    next_sid   = get_max_section_id(existing_sections) + 1
+
+    # Normalize issue field to always be a list
     raw_issue = input_json.get("issue", "1")
     if isinstance(raw_issue, list):
-        issue_key = normalize_text(raw_issue[0]) if raw_issue else "1"
+        issue_keys = [normalize_text(i) for i in raw_issue if normalize_text(i)]
     else:
-        issue_key = normalize_text(raw_issue) or "1"
+        issue_keys = [normalize_text(raw_issue)] if normalize_text(raw_issue) else ["1"]
 
-    toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
-    new_issue_sid     = max_sid + 1
-    new_toc_sid       = (max_sid + 2) if toc_enabled else None
-    article_start_sid = (max_sid + 3) if toc_enabled else (max_sid + 2)
-
-    new_sections: dict = {
-        new_issue_sid: build_new_issue_section(input_json, volume_sid),
-    }
-
-    if toc_enabled:
-        new_sections[new_toc_sid] = build_new_toc_section(new_issue_sid)
-
-    article_records = build_article_records_from_json(
+    # Pre-group article records by issue_key
+    all_records = build_article_records_from_json(
         input_json=input_json,
         skip_probable_matter=skip_probable_matter,
     )
+    records_by_issue: dict = {}
+    for rec in all_records:
+        records_by_issue.setdefault(rec["issue_key"], []).append(rec)
 
-    next_sid = article_start_sid
-    for rec in article_records:
-        new_sections[next_sid] = build_new_article_section(rec, new_issue_sid)
+    new_sections: dict = {}
+
+    for issue_key in issue_keys:
+        toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
+
+        # 1. Issue section
+        issue_sid = next_sid
+        new_sections[issue_sid] = build_new_issue_section(input_json, volume_sid, issue_key)
         next_sid += 1
+
+        # 2. TOC section (if enabled for this issue)
+        if toc_enabled:
+            new_sections[next_sid] = build_new_toc_section(issue_sid)
+            next_sid += 1
+
+        # 3. Articles belonging to this issue
+        for rec in records_by_issue.get(issue_key, []):
+            new_sections[next_sid] = build_new_article_section(rec, issue_sid)
+            next_sid += 1
 
     merged = {**existing_sections, **new_sections}
     output["sections"] = dict(sorted(merged.items(), key=lambda kv: int(kv[0])))
-
     return output
 
 
@@ -537,14 +767,36 @@ def process_one_json(json_filename: str, keep_probable_matter: bool = False):
     try:
         input_json    = load_json(json_path)
         structure_yml = load_yaml(structure_path)
-        input_json = normalize_authors_before_yaml(input_json)
-        
+        input_json    = normalize_authors_before_yaml(input_json)
+
         date_years = extract_issue_years(input_json)
 
         result = append_issue_sections(
             input_json=input_json,
             structure_yml=structure_yml,
             skip_probable_matter=not keep_probable_matter,
+        )
+
+        all_records = build_article_records_from_json(
+            input_json=input_json,
+            skip_probable_matter=not keep_probable_matter,
+        )
+        records_by_issue: dict = {}
+        for rec in all_records:
+            records_by_issue.setdefault(rec["issue_key"], []).append(rec)
+
+        raw_issue = input_json.get("issue", "1")
+        if isinstance(raw_issue, list):
+            issue_keys = [normalize_text(i) for i in raw_issue if normalize_text(i)]
+        else:
+            issue_keys = [normalize_text(raw_issue)] if normalize_text(raw_issue) else ["1"]
+
+        result = update_pages_sections(
+            structure_yml=structure_yml,   # original — for old sid boundary + page source
+            result=result,                 # has appended sections — base for output
+            records_by_issue=records_by_issue,
+            issue_keys=issue_keys,
+            input_json=input_json,
         )
 
         save_yaml(result, output_path, date_years=date_years)
