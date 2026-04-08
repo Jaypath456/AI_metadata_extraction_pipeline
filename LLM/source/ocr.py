@@ -191,16 +191,16 @@ from .llm import model_name, api_key, base_url
 # OCR_MODEL = "deepseek-ocr"
 # OCR_MODEL = "qwen3-vl:8b" 
 
-from openai import OpenAI
+# from openai import OpenAI
 
 # client = OpenAI(
 #     api_key="tgp_v1_ZE17Dd70YCHDqkfpkIbF3jndQ_MoG0jdt4dRRLzrPQE",
 #     base_url="https://api.together.xyz/v1"
 # )
-client = OpenAI(
-    api_key=api_key,
-    base_url=base_url
-)
+# client = OpenAI(
+#     api_key=api_key,
+#     base_url=base_url
+# )
 
 # OCR_MODEL = "Qwen/Qwen3-Next-80B-A3B-Instruct"
 
@@ -248,15 +248,15 @@ def extract_text(image_input, preprocess=False) -> str:
     # with open(image_path, "rb") as img_file:
     #     b64_image = base64.b64encode(img_file.read()).decode("utf-8")
 
-    print(f"      Running OCR on {image_input} using model {OCR_MODEL}...") 
+    print(f"      Running OCR on {image_input} using model {model_name}...") 
 
     # prompt_text = "Extract the text in the image."            # For DeepSeek-ocr
     prompt_text = "Extract all text from this image exactly as it appears. Return only the extracted text, no explanations."  # For Qwen3-vl
 
     try: 
 
-        with open(image_path, "rb") as img_file:
-            b64_image = base64.b64encode(img_file.read()).decode("utf-8") 
+        # with open(image_path, "rb") as img_file:
+        #     b64_image = base64.b64encode(img_file.read()).decode("utf-8") 
             
         # response = client.chat.completions.create(
         response = chat(

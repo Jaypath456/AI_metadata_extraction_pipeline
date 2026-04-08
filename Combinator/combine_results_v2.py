@@ -236,6 +236,62 @@ def merge_pages(sources, merged_sections, unmatched_map):
     return merged_pages
 
 
+PAGE_NUMBER_FIELDS = ["first_page", "last_page", "first_page_native", "last_page_native"]
+
+# Combine page numbers to crossref only outputs 
+def enrich_crossref_with_pages(crossref_sections, sources):
+    """
+    Copies the four page number fields into crossref_sections directly from LLM
+    and webscraper source data, but only for fields that are missing (None or
+    absent) in CrossRef.
+ 
+    Matching is done by section key — sources use the same key structure as CrossRef.
+    Donors are tried in reverse priority (LLM first, then webscraper) so that
+    webscraper wins if both have a value, consistent with SOURCE_PRIORITY.
+ 
+    Args:
+        crossref_sections: dict of CrossRef sections (authoritative, used as base)
+        sources:           raw sources dict {source_name: data}
+ 
+    Returns:
+        dict: a copy of crossref_sections with page fields filled in where possible
+    """
+    # reverse priority so webscraper overwrites llm if both have a value
+    donor_sources = ["llm", "webscraper"]
+    donor_lookup = {
+        source_name: sources[source_name].get("sections", {})
+        for source_name in donor_sources
+        if source_name in sources
+    }
+ 
+    enriched = {}
+ 
+    for key, cr_section in crossref_sections.items():
+        section = dict(cr_section)  # shallow copy — don't mutate the original
+
+        # Ensure all page fields are int regardless of source format
+        for field in PAGE_NUMBER_FIELDS:
+            if section.get(field) is not None:
+                try:
+                    section[field] = int(section[field])
+                except (ValueError, TypeError):
+                    pass
+ 
+        for field in PAGE_NUMBER_FIELDS:
+            if section.get(field) is not None:
+                continue  # CrossRef already has a value — skip
+ 
+            for source_name in donor_sources:
+                donor_section = donor_lookup.get(source_name, {}).get(key)
+                if donor_section and donor_section.get(field) is not None:
+                    value = donor_section[field]
+                    section[field] = int(value) 
+                    print(f"      ✓ Section {key}: filled {field}={donor_section[field]} (from {source_name})")
+ 
+        enriched[key] = section
+ 
+    return enriched
+
 
 def combine_folder(folder_name):
     print(f"\n{'='*60}")
@@ -288,11 +344,12 @@ def combine_folder(folder_name):
         # Save combined results LLM sections only (for debugging) 
         save_combined(folder_name, combined_data, "results_LLM") 
 
-        combined_data["sections"] = crossref_sections 
+        enriched_sections = enrich_crossref_with_pages(crossref_sections, sources)
+        combined_data["sections"] = enriched_sections 
 
         # Merge pages
         print("\n  Merging pages...")
-        combined_data["pages"] = merge_pages(sources, crossref_sections, unmatched_map) 
+        combined_data["pages"] = merge_pages(sources, enriched_sections, unmatched_map) 
 
         # Save combined results
         save_combined(folder_name, combined_data, "results")  
@@ -317,7 +374,7 @@ def combine_folder(folder_name):
 
 
 if __name__ == "__main__":
-    combine_folder("polic0049no1")  
+    combine_folder("ajil0120no1")  
 
     # journals = [
     #     "ajil0120no1",
