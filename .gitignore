@@ -32,6 +32,9 @@ Input_Eval
 LLM/logs
 results_LLM/
 
+# API Key 
+api_keys.local
+
 # Converter
 Converter/error.txt 
 

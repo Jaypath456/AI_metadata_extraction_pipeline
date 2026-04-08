@@ -200,8 +200,10 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
             "external_url": "",
             # "external_url": external_link or "",
             "authors": result.get("authors") or [],
-            "first_page": start_file - page_offset, 
-            "last_page": end_file - page_offset, 
+            "first_page": start_file, 
+            "last_page": end_file, 
+            "first_page_native": start_file - page_offset, 
+            "last_page_native": end_file - page_offset, 
             "issue": issue_key
         }
 

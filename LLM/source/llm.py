@@ -4,14 +4,33 @@ import base64
 import os 
 from ollama import chat  
 from .ocr import log_error, _current_journal 
+from openai import OpenAI
 
 model_name = "qwen3.5:9b" 
 safe_model_name = re.sub(r"[^A-Za-z0-9._-]+", "_", model_name)
 
-from openai import OpenAI
+
+# 1. Add one more os.path.dirname() to reach the root 'INTEGRATED-HEIN' directory
+_keys_path = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 
+    "api_keys.local"
+)
+
+# Load API keys from local file
+if os.path.exists(_keys_path):
+    with open(_keys_path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ[key.strip()] = value.strip()
+
+
 client = OpenAI(
-    api_key= "tgp_v1_ZE17Dd70YCHDqkfpkIbF3jndQ_MoG0jdt4dRRLzrPQE",
-    base_url="https://api.together.xyz/v1"
+    api_key= os.getenv("BASETEN_API_KEY"),  
+    base_url=os.getenv("BASETEN_BASE_URL")
+    # base_url="https://model-w7pgrn1w.api.baseten.co/environments/production/sync/v1"BASETEN_BASE_URL
+    # base_url="https://api.together.xyz/v1"
 )
 
 
@@ -35,7 +54,7 @@ def _call_llm(system_prompt, user_content, image_path=None):
         response = client.chat.completions.create(
         # response = chat( 
             # model="Qwen/Qwen3.5-9B", 
-            model="Qwen/Qwen3.5-397B-A17B",
+            model="placeholder",
             # model="openai/gpt-oss-120b",    # openai/gpt-oss-20b
             # model=model_name,  
             messages=[
@@ -83,46 +102,46 @@ def _call_llm(system_prompt, user_content, image_path=None):
         return ""
 
 
-def _call_llm_multiple_images(system_prompt, user_content, image_paths=None):
-    """
-    Internal helper to call the LLM with multiple images.
-    image_paths: list of file paths e.g. ["/path/a.png", "/path/b.png"]
-    """
-    # Filter to only existing files
-    valid_images = [p for p in (image_paths or []) if p and os.path.exists(p)]
+# def _call_llm_multiple_images(system_prompt, user_content, image_paths=None):
+#     """
+#     Internal helper to call the LLM with multiple images.
+#     image_paths: list of file paths e.g. ["/path/a.png", "/path/b.png"]
+#     """
+#     # Filter to only existing files
+#     valid_images = [p for p in (image_paths or []) if p and os.path.exists(p)]
 
-    try:
-        response = chat(
-            model=model_name,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {
-                    "role":    "user",
-                    "content": user_content,
-                    "images":  valid_images  # ← list of paths
-                }
-            ],
-            keep_alive="1m"
-        )
+#     try:
+#         response = chat(
+#             model=model_name,
+#             messages=[
+#                 {"role": "system", "content": system_prompt},
+#                 {
+#                     "role":    "user",
+#                     "content": user_content,
+#                     "images":  valid_images  # ← list of paths
+#                 }
+#             ],
+#             keep_alive="1m"
+#         )
 
-        raw = response.message.content.strip()
+#         raw = response.message.content.strip()
 
-        if raw.startswith("```"):
-            raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
-            raw = raw.rsplit("```", 1)[0]
-            raw = raw.strip()
+#         if raw.startswith("```"):
+#             raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+#             raw = raw.rsplit("```", 1)[0]
+#             raw = raw.strip()
 
-        return raw
-    except Exception as e:
-        log_error(
-            "LLM",
-            "API call failed",
-            image=str(image_paths),
-            journal=_current_journal,
-            details=str(e)
-        )
-        print(f"    LLM error: {e}")
-        return ""
+#         return raw
+#     except Exception as e:
+#         log_error(
+#             "LLM",
+#             "API call failed",
+#             image=str(image_paths),
+#             journal=_current_journal,
+#             details=str(e)
+#         )
+#         print(f"    LLM error: {e}")
+#         return ""
     
 
     

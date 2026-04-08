@@ -366,8 +366,10 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
             "doi":          "",
             # "external_url": external_link or "",
             "external_url": "",
-            "first_page":   start_file - page_offset,
-            "last_page":    end_file - page_offset,
+            "first_page": start_file, 
+            "last_page": end_file, 
+            "first_page_native": start_file - page_offset, 
+            "last_page_native": end_file - page_offset, 
             "issue":        issue_key
         }
 
