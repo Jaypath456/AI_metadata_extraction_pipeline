@@ -73,10 +73,21 @@ def score_page_pair(gt_page: dict, cand_page: dict,
     # cand_primary_title = resolve_primary_section_title(cand_chain, cand_title_map)
     # primary_section_score = similarity(gt_primary_title, cand_primary_title)
 
-    # After — compare section ID directly
-    gt_primary_id   = str(gt_chain[0])   if gt_chain   else ""
-    cand_primary_id = str(cand_chain[0]) if cand_chain else ""
-    primary_section_score = 1.0 if gt_primary_id == cand_primary_id else 0.0
+    # # After — compare section ID directly
+    # gt_primary_id   = str(gt_chain[0])   if gt_chain   else ""
+    # cand_primary_id = str(cand_chain[0]) if cand_chain else ""
+    # primary_section_score = 1.0 if gt_primary_id == cand_primary_id else 0.0
+
+    # Resolve section ID → title for both GT and candidate
+    gt_primary_title   = resolve_primary_section_title(gt_chain,   gt_title_map)
+    cand_primary_title = resolve_primary_section_title(cand_chain, cand_title_map)
+
+    # Compare by title with 95% waiver for minor differences
+    if gt_primary_title and cand_primary_title:
+        sim = similarity(gt_primary_title, cand_primary_title)
+        primary_section_score = 1.0 if sim >= 0.95 else sim
+    else:
+        primary_section_score = 1.0 if gt_primary_title == cand_primary_title else 0.0
 
     weights = {
         "native":          0.50,
@@ -101,8 +112,8 @@ def score_page_pair(gt_page: dict, cand_page: dict,
             "match":     native_score == 1.0,
         },
         "primary_section": {
-            "gt_title":        gt_primary_id,
-            "candidate_title": cand_primary_id,
+            "gt_title":        gt_primary_title,
+            "candidate_title": cand_primary_title,
             "gt_id":           str(gt_chain[0]) if gt_chain else "",
             "candidate_id":    str(cand_chain[0]) if cand_chain else "",
             "score":           round(primary_section_score * 100, 1),

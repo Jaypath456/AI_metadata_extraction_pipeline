@@ -78,7 +78,10 @@ def get_article_sections(yml: dict) -> dict:
     return {
         k: v for k, v in yml.get("sections", {}).items()
         if v.get("type") not in STRUCTURAL_TYPES
-        and (v.get("title") or "").strip()  # ← exclude sections with no title
+        and not (
+            not (v.get("title") or "").strip()
+            and not (v.get("description") or "").strip()
+        )
     }
 
 
