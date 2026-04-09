@@ -20,7 +20,8 @@ SOURCE_FILES = {
 }
 
 # Priority order: first has highest priority
-SOURCE_PRIORITY = ["crossref", "webscraper", "llm"]
+# SOURCE_PRIORITY = ["crossref", "webscraper", "llm"]
+SOURCE_PRIORITY = ["crossref", "llm", "webscraper"]
 
 # Loading JSON file utility
 def load_json(filepath):
@@ -374,7 +375,7 @@ def combine_folder(folder_name):
 
 
 if __name__ == "__main__":
-    combine_folder("ajil0120no1")  
+    combine_folder("amcrimlr0062no4")  
 
     # journals = [
     #     "ajil0120no1",
