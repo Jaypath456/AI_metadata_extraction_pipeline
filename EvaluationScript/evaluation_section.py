@@ -6,7 +6,7 @@ import re
 # ── constants ─────────────────────────────────────────────────────────────────
 
 # STRUCTURAL_TYPES = {"volume", "issue", "contents"}
-STRUCTURAL_TYPES = {"volume", "issue", "contents", "comments"}
+STRUCTURAL_TYPES = {"volume", "issue", "contents", "comments", "titlepage"}
 
 MATCH_THRESHOLD  = 0.85
 
@@ -78,6 +78,7 @@ def get_article_sections(yml: dict) -> dict:
     return {
         k: v for k, v in yml.get("sections", {}).items()
         if v.get("type") not in STRUCTURAL_TYPES
+        and (v.get("title") or "").strip()  # ← exclude sections with no title
     }
 
 
@@ -89,15 +90,36 @@ def get_issue_ids(yml: dict) -> list[str]:
     ]
 
 
+def get_issue_key_by_description(yml: dict) -> dict:
+    """
+    Returns {issue_description: section_key} for all issue sections.
+    e.g. {"Issue 1": "3", "Issue 2": "8"}
+    """
+    mapping = {}
+    for k, v in yml.get("sections", {}).items():
+        if v.get("type") == "issue":
+            desc = (v.get("description") or "").strip()
+            if desc:
+                mapping[desc] = str(k)
+    return mapping
+
+
 def get_articles_by_issue(yml: dict) -> dict:
     """
-    Groups article sections by their insection value (issue ID).
-    Returns {issue_id: {sec_id: section_data}}.
-    Falls back to a single "_all" group if no insection fields found.
+    Groups article sections by their issue description (e.g. 'Issue 1').
+    Returns {issue_description: {sec_id: section_data}}.
+    Falls back to '_all' if no insection fields found.
     """
     all_articles = get_article_sections(yml)
 
-    # Check if insection is available
+    # Build reverse map: section_key → issue_description
+    section_key_to_issue_desc = {}
+    for k, v in yml.get("sections", {}).items():
+        if v.get("type") == "issue":
+            desc = (v.get("description") or "").strip()
+            if desc:
+                section_key_to_issue_desc[str(k)] = desc
+
     has_insection = any(
         v.get("insection") is not None
         for v in all_articles.values()
@@ -108,10 +130,12 @@ def get_articles_by_issue(yml: dict) -> dict:
 
     grouped = {}
     for sec_id, sec in all_articles.items():
-        issue_id = str(sec.get("insection", "_unknown"))
-        if issue_id not in grouped:
-            grouped[issue_id] = {}
-        grouped[issue_id][sec_id] = sec
+        insection = str(sec.get("insection", "_unknown"))
+        # Map insection key → issue description
+        issue_desc = section_key_to_issue_desc.get(insection, insection)
+        if issue_desc not in grouped:
+            grouped[issue_desc] = {}
+        grouped[issue_desc][sec_id] = sec
 
     return grouped
 

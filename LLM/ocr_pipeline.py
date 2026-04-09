@@ -172,6 +172,45 @@ def run_ocr_pipeline(base_folder):
     
     return metadata, output_filepath 
 
+def get_toc_page_scan_count(split_pages, base_folder):
+    """
+    Reads structure.yml pages and counts non-numeric native pages
+    before the first numeric page within the split_pages range.
+
+    Returns:
+        0 — starts with numeric (no prefix pages)
+        1, 2, 3... — number of non-numeric pages found before first numeric
+    """
+    import yaml
+
+    structure_path = os.path.join(base_folder, "structure.yml")
+    if not os.path.exists(structure_path):
+        print(f"  No structure.yml found — defaulting toc_page_scan_count to 0")
+        return 0
+
+    with open(structure_path, "r", encoding="utf-8") as f:
+        structure = yaml.safe_load(f)
+
+    start_page = split_pages["start_page"]
+    end_page   = split_pages["end_page"]
+
+    pages = structure.get("pages", [])
+
+    # Filter pages within split range
+    ranged = [p for p in pages if start_page <= p.get("id", -1) <= end_page]
+
+    count = 0
+    for page in ranged:
+        native = str(page.get("native", "")).strip()
+        # Strip brackets e.g. [i] → i, then check if numeric
+        cleaned = native.lstrip("[").rstrip("]")
+        if cleaned.lstrip("-").isdigit():
+            break  # first numeric page found — stop
+        count += 1
+
+    print(f"  toc_page_scan_count: {count} (from structure.yml pages {start_page}–{end_page})")
+    return count
+
 
 def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath):
 
@@ -195,8 +234,10 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset or 1, volume, issue_num, start_page)    # if page_offset is 0 
     # metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset)   
 
+    toc_page_scan_count = get_toc_page_scan_count(split_pages, base_folder)
+    print(f"\nTOC page scan count: {toc_page_scan_count}")
     # Table of Contents (ToC) checking process:
-    toc_results = check_toc(ocr_filepath, base_folder, split_pages, page_offset) 
+    toc_results = check_toc(ocr_filepath, base_folder, split_pages, toc_page_scan_count) 
     # print("TOC Check Results:") 
     # print(json.dumps(toc_results, indent=4)) 
 
