@@ -4,7 +4,7 @@ import base64
 import os 
 from ollama import chat  
 from .ocr import log_error, _current_journal 
-# from openai import OpenAI
+from openai import OpenAI
 
 
 # 1. Add one more os.path.dirname() to reach the root 'INTEGRATED-HEIN' directory
@@ -27,18 +27,16 @@ if os.path.exists(_keys_path):
 # model_name = "qwen3.5:9b" 
 model_name = os.getenv("MODEL_NAME")
 api_key = os.getenv("API_KEY")
-base_url = os.getenv("API_KEY")
+base_url = os.getenv("BASE_URL")
 
 print(model_name) 
 safe_model_name = re.sub(r"[^A-Za-z0-9._-]+", "_", model_name)
 
 
-# client = OpenAI(
-#     api_key= api_key,  
-#     base_url=base_url
-#     # base_url="https://model-w7pgrn1w.api.baseten.co/environments/production/sync/v1"BASETEN_BASE_URL
-#     # base_url="https://api.together.xyz/v1"
-# )
+client = OpenAI(
+    api_key= api_key,  
+    base_url=base_url
+)
 
 
 def _call_llm(system_prompt, user_content, image_path=None):
@@ -48,18 +46,18 @@ def _call_llm(system_prompt, user_content, image_path=None):
     """
     user_message = {"role": "user", "content": user_content}
 
-    # # Add image if provided
-    # if image_path and os.path.exists(image_path):
-    #     with open(image_path, "rb") as img_file:
-    #         b64_image = base64.b64encode(img_file.read()).decode("utf-8")
-    #     user_message["content"] = [
-    #         {"type": "text",      "text": user_content},
-    #         {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_image}"}}
-    #     ]
+    # Add image if provided
+    if image_path and os.path.exists(image_path):
+        with open(image_path, "rb") as img_file:
+            b64_image = base64.b64encode(img_file.read()).decode("utf-8")
+        user_message["content"] = [
+            {"type": "text",      "text": user_content},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_image}"}}
+        ]
 
     try: 
-        # response = client.chat.completions.create(
-        response = chat( 
+        response = client.chat.completions.create(
+        # response = chat( 
             # model="Qwen/Qwen3.5-9B", 
             # model="placeholder",
             # model="openai/gpt-oss-120b",    # openai/gpt-oss-20b
@@ -67,31 +65,31 @@ def _call_llm(system_prompt, user_content, image_path=None):
             # model="Qwen/Qwen3.5-397B-A17B", 
             model=model_name,
             messages=[
-                # # For API Calls 
-                # {"role": "system", "content": system_prompt},
-                # user_message
-
-                # For Ollama Calls
+                # For API Calls 
                 {"role": "system", "content": system_prompt},
-                {
-                    "role": "user", 
-                    "content": user_content,
-                    "images":  [image_path]  
-                }
+                user_message
+
+                # # For Ollama Calls
+                # {"role": "system", "content": system_prompt},
+                # {
+                #     "role": "user", 
+                #     "content": user_content,
+                #     "images":  [image_path]  
+                # }
             ],
             # options={"temperature": 0},     # Works with Ollama 
-            options={
-                # "temperature": 0,
-                "num_predict": 4096  # ← increase from default to handle large TOCs
-            },
+            # options={
+            #     # "temperature": 0,
+            #     "num_predict": 4096  # ← increase from default to handle large TOCs
+            # },
             # temperature=0,                  # Works with API 
-            # max_tokens=4096                 #  Works with API 
+            max_tokens=4096                 #  Works with API 
             # timeout=60       # Only works with API (not Ollama) # Set a timeout for the OCR operation 
             # keep_alive="1m"   # Only works with Ollama (not API) # Keep the container alive for 1 min to speed up subsequent OCR calls on the same journal 
         )
 
-        # raw = response.choices[0].message.content.strip() 
-        raw = response.message.content.strip() 
+        raw = response.choices[0].message.content.strip() 
+        # raw = response.message.content.strip() 
 
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]

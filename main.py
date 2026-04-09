@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 import json 
+import time
 
 from Combinator.combine_results_v2 import combine_folder as combine_folder_results
 from Converter.manager import dispatch as convert_journal_result
@@ -13,7 +14,7 @@ from Utilities.app_logging import setup_logging
 from Webscraper.databaseScrape import process as process_database_fallback
 from Webscraper.recursiveScrape import scrape_from_database_urls
 from Webscraper.scraper import scrape_from_crossref_result, scrape_without_crossref
-from LLM.ocr_pipeline import run_ocr_pipeline, ocr_pipeline_entry_point
+from LLM.ocr_pipeline import ocr_pipeline_entry_point
 
 
 # def start_ocr_pipeline(folder_name, folder_path, llm_dir):
@@ -92,6 +93,8 @@ def main() -> None:
         help="Run only one folder from Input, for example: ajil0120no1",
     )
     args = parser.parse_args()
+
+    start = time.time()
 
     log_file = setup_logging()
     project_root = Path(__file__).resolve().parent
@@ -208,6 +211,12 @@ def main() -> None:
 
     logging.info("Finished processing %s folder(s)", processed_count)
     print(f"Finished processing {processed_count} folder(s)")
+
+    elapsed = round(time.time() - start, 2) 
+    hours = int(elapsed // 3600)
+    mins  = int((elapsed % 3600) // 60)
+    secs  = int(elapsed % 60) 
+    print(f"  Pipleline completed for {folder.name} in {elapsed} i.e. {hours:02d}:{mins:02d}:{secs:02d}") 
 
 
 if __name__ == "__main__":

@@ -191,16 +191,16 @@ from .llm import model_name, api_key, base_url
 # OCR_MODEL = "deepseek-ocr"
 # OCR_MODEL = "qwen3-vl:8b" 
 
-# from openai import OpenAI
+from openai import OpenAI
 
 # client = OpenAI(
 #     api_key="tgp_v1_ZE17Dd70YCHDqkfpkIbF3jndQ_MoG0jdt4dRRLzrPQE",
 #     base_url="https://api.together.xyz/v1"
 # )
-# client = OpenAI(
-#     api_key=api_key,
-#     base_url=base_url
-# )
+client = OpenAI(
+    api_key=api_key,
+    base_url=base_url
+)
 
 # OCR_MODEL = "Qwen/Qwen3-Next-80B-A3B-Instruct"
 
@@ -255,11 +255,11 @@ def extract_text(image_input, preprocess=False) -> str:
 
     try: 
 
-        # with open(image_path, "rb") as img_file:
-        #     b64_image = base64.b64encode(img_file.read()).decode("utf-8") 
+        with open(image_path, "rb") as img_file:
+            b64_image = base64.b64encode(img_file.read()).decode("utf-8") 
             
-        # response = client.chat.completions.create(
-        response = chat(
+        response = client.chat.completions.create(
+        # response = chat(
             # model=OCR_MODEL,  # deepseek-ocr
             model=model_name,   
             messages=[
@@ -267,14 +267,14 @@ def extract_text(image_input, preprocess=False) -> str:
                     "role": "user",
 
                     # For API: content can be text + image_url 
-                    # "content": [
-                    #     {"type": "text", "text": prompt_text},
-                    #     {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_image}"}}
-                    # ]
+                    "content": [
+                        {"type": "text", "text": prompt_text},
+                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_image}"}}
+                    ]
 
-                    # For Ollama: content is a single string with embedded base64 image
-                    "content": prompt_text,
-                    "images":  [image_path]  
+                    # # For Ollama: content is a single string with embedded base64 image
+                    # "content": prompt_text,
+                    # "images":  [image_path]  
                 }
             ],
             options={"temperature": 0},     # Works with Ollama 
@@ -282,8 +282,9 @@ def extract_text(image_input, preprocess=False) -> str:
             # timeout=60       # Only works with API (not Ollama) # Set a timeout for the OCR operation 
             keep_alive="1m"    # Only works with Ollama (not API) # Keep the container alive for 1 min to speed up subsequent OCR calls on the same journal 
         )
-        # return response.choices[0].message.content.strip() 
-        return response.message.content.strip() 
+        return response.choices[0].message.content.strip() 
+        # return response.message.content.strip() 
+    
     except Exception as e:
         log_error("OCR", "OCR failed", image=str(image_input), journal=_current_journal, details=str(e))
         print(f"    OCR error: {e}") 

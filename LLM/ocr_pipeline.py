@@ -10,7 +10,7 @@ import argparse
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
-    from source.find_page_offset import get_page_offset, get_page_offset_from_split
+    from source.find_page_offset import get_page_offset_from_split
     from source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
     from source.metadata_extractor import extract_metadata
     from source.scan_articles import scan_articles
@@ -22,7 +22,7 @@ if __name__ == "__main__":
     from source.metadata_extractor import load_json, save_json
 else:
     from .source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
-    from .source.find_page_offset import get_page_offset, get_page_offset_from_split
+    from .source.find_page_offset import get_page_offset_from_split
     from .source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
     from .source.metadata_extractor import extract_metadata
     from .source.scan_articles import scan_articles
@@ -95,82 +95,6 @@ def update_title_from_structure(base_folder, metadata_filepath):
         print(f"  Failed to read structure.yml title: {e}")
 
 
-def run_ocr_pipeline(base_folder):  
-
-    print("\nOCR extraction process... \n") 
-
-    start = time.time()
-
-    # Set current journal for logging context
-    journal_name = os.path.basename(base_folder)
-    set_journal(journal_name) 
-
-    # Initialize temp files and get their paths: 
-    ocr_filepath, metadata_filepath = initiate_temp_files(base_folder)  
-
-    # Get Page Offset: The pages before Article Page Number 1 
-    page_offset = get_page_offset(ocr_filepath, useLLM = False)  
-    print(f"\nEstimated page offset: {page_offset}") 
-
-    # Extract and verify metadata: 
-    metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset or 1)    # if page_offset is 0 
-    # metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset)   
-
-    # Table of Contents (ToC) checking process:
-    toc_results = check_toc(ocr_filepath, base_folder, page_offset)  
-    # print(json.dumps(toc_results, indent=4)) 
-
-    # Get Page who has ToC: If not then return None 
-    toc_pages = get_toc_pages(toc_results) 
-
-    # Return in metadata if we have table of content
-    # Store TOC as per-issue dict
-    # For now we only know one issue from metadata extraction
-    # Use first issue in the list, fallback to "-1" if not found
-    issue_list = metadata.get("issue", [])
-    issue_key = str(issue_list[0]) if issue_list else "-1"
-    metadata["TOC"] = {issue_key: has_toc(toc_pages)} 
-
-    with open(metadata_filepath, "w", encoding="utf-8") as f:
-        json.dump(metadata, f, indent=4, ensure_ascii=False)
-
-    isCalculated = False
-
-    # Get issue key for stamping sections
-    issue_list = metadata.get("issue", [])
-    issue_key  = str(issue_list[0]) if issue_list else "-1"
-
-    # Extracting Articles List from TOC pages: If toc_pages is None or empty, it will skip this step and return None
-    if toc_pages: 
-        print(f"\nTOC found on page(s): {toc_pages}") 
-
-        # Parse True if you want to use LLM for article extraction, False for regex-based extraction
-        articles = extract_toc_articles(ocr_filepath, toc_pages, base_folder, useLLM = True)   
-        print(json.dumps(articles, indent=4))  
-
-        # Use Page offset to extract article data from the correct pages. 
-        if articles:
-            process_articles(articles, page_offset, ocr_filepath, metadata_filepath, issue_key)   
-            isCalculated = True
-    
-    if not isCalculated:
-        print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
-        scan_articles(page_offset, ocr_filepath, metadata_filepath, issue_key)  
-
-    
-    elapsed = round(time.time() - start, 2)
-    print(f"\nTotal OCR Pipeline Time: {elapsed}s --- Model Name: {model_name}") 
-
-    # Save to persistent output folder:
-    output_filepath = save_metadata_to_output(metadata_filepath, base_folder) 
-
-    # ── Save logs ──
-    log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
-    journal_name = os.path.basename(base_folder)
-    save_logs(log_dir, journal_name)
-
-    
-    return metadata, output_filepath 
 
 def get_toc_page_scan_count(split_pages, base_folder):
     """
@@ -209,7 +133,9 @@ def get_toc_page_scan_count(split_pages, base_folder):
         count += 1
 
     print(f"  toc_page_scan_count: {count} (from structure.yml pages {start_page}–{end_page})")
-    return count
+    
+    buffer = 3
+    return count + buffer
 
 
 def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath):
