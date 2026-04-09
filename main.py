@@ -7,7 +7,7 @@ from pathlib import Path
 import json 
 
 from Combinator.combine_results_v2 import combine_folder as combine_folder_results
-from Converter.yml_manager import process_journal as convert_journal_result
+from Converter.manager import dispatch as convert_journal_result
 from CrossRef.extract import process_folder
 from Utilities.app_logging import setup_logging
 from Webscraper.databaseScrape import process as process_database_fallback

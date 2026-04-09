@@ -1,6 +1,10 @@
 import os
 import yaml
 import argparse
+import sys
+
+# Ensure the Converter directory is in path regardless of how it's called
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import yml_manager
 import yml_manager1
@@ -44,6 +48,11 @@ def get_section_count(structure_yml: dict) -> int:
 
 
 def dispatch(journal_name: str, keep_probable_matter: bool = False):
+
+    print(f"  [dispatch] journal={journal_name}")
+    print(f"  [dispatch] structure_path={get_matching_structure_path(journal_name)}")
+    print(f"  [dispatch] results_dir={RESULTS_DIR}")
+
     structure_path = get_matching_structure_path(journal_name)
 
     if not os.path.exists(structure_path):
@@ -87,6 +96,8 @@ def main():
 
     for json_filename in json_files:
         journal_name = os.path.splitext(json_filename)[0]
+
+        print(f"CHECK MANAGER: {args.keep_probable_matter}") 
         dispatch(journal_name, keep_probable_matter=args.keep_probable_matter)
 
 
