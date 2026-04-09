@@ -5,7 +5,9 @@ import re
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-STRUCTURAL_TYPES = {"volume", "issue", "contents"}
+# STRUCTURAL_TYPES = {"volume", "issue", "contents"}
+STRUCTURAL_TYPES = {"volume", "issue", "contents", "comments"}
+
 MATCH_THRESHOLD  = 0.85
 
 

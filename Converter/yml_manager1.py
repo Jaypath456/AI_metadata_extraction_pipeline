@@ -183,8 +183,8 @@ def update_pages_sections(
     issue_keys: list,
     input_json: dict,
 ) -> dict:
-    output = deepcopy(result)                              # base from result (keeps appended sections)
-    pages = deepcopy(structure_yml.get("pages", []))      # pages from original structure_yml
+    output = deepcopy(result)
+    pages = deepcopy(structure_yml.get("pages", []))
     if not pages:
         return output
 
@@ -227,7 +227,7 @@ def update_pages_sections(
             except StopIteration:
                 break
             articles.append({
-                "sid":              art_sid,
+                "sid":               art_sid,
                 "first_page_native": str(rec["start_native"]),
                 "last_page_native":  str(rec["end_native"]),
             })
@@ -290,17 +290,21 @@ def update_pages_sections(
         native = native_str(page.get("native", ""))
 
         if not is_numeric(native):
-            # ── Issue boundary page ──────────────────────────────────────
-            new_sec = []
-            if current_toc_sid is not None:
-                new_sec.append(current_toc_sid)
-            new_sec.append(current_issue_sid)
-            new_sec.append(volume_sid)
-            page["section"] = new_sec
+            if in_article and current_article:
+                # Mid-article non-numeric — treat as part of current article
+                page["section"] = [current_article["sid"], current_issue_sid, volume_sid]
+            else:
+                # True issue boundary page
+                new_sec = []
+                if current_toc_sid is not None:
+                    new_sec.append(current_toc_sid)
+                new_sec.append(current_issue_sid)
+                new_sec.append(volume_sid)
+                page["section"] = new_sec
 
-            current_art_idx = -1
-            current_article = None
-            in_article      = False
+                current_art_idx = -1
+                current_article = None
+                in_article      = False
 
         else:
             # ── Numeric native page ──────────────────────────────────────

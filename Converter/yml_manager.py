@@ -778,8 +778,21 @@ def build_output(input_json, structure_yml, skip_probable_matter=True):
             section_meta["issue_key_to_sid"][unique_issues[0]]
         )
 
-    # Build ordered (first_structure_page_id, issue_key) so boundary pages
-    # can be matched to the correct issue
+    # Sorted mappable articles by start_structure_id for stateful walk
+    mappable_sorted = sorted(
+        [rec for rec in usable_articles if rec.get("start_structure_id") is not None],
+        key=lambda r: r["start_structure_id"]
+    )
+
+    # Build end_pid for each article (last page id still belonging to it)
+    article_end_pids = {}
+    for idx, rec in enumerate(mappable_sorted):
+        if idx < len(mappable_sorted) - 1:
+            article_end_pids[rec["new_sid"]] = mappable_sorted[idx + 1]["start_structure_id"] - 1
+        else:
+            article_end_pids[rec["new_sid"]] = structure_pages[-1]["id"]
+
+    # Build ordered (first_structure_page_id, issue_key) for between-issue boundary resolution
     issue_start_ids = []
     for issue_key in unique_issues:
         issue_articles = [
@@ -795,23 +808,52 @@ def build_output(input_json, structure_yml, skip_probable_matter=True):
     issue_start_ids.sort(key=lambda x: x[0])
 
     new_pages = []
+    current_article_rec = None
+
     for p in structure_pages:
         pid = p["id"]
         native = p["native"]
         original_chain = get_page_chain(p)
         native_text = normalize_text(native)
 
+        # Update current_article_rec: find which article owns this pid
+        matched = False
+        for rec in mappable_sorted:
+            start_id = rec["start_structure_id"]
+            end_id = article_end_pids[rec["new_sid"]]
+            if start_id <= pid <= end_id:
+                current_article_rec = rec
+                matched = True
+                break
+
+        if not matched:
+            # pid not inside any article range — clear if we've passed the end
+            if current_article_rec is not None:
+                end_id = article_end_pids[current_article_rec["new_sid"]]
+                if pid > end_id:
+                    current_article_rec = None
+
         if not is_integer_native(native_text):
-            # Non-numeric boundary page — find the issue that starts just after this pid
-            boundary_issue_key = unique_issues[0]
-            for start_id, ik in issue_start_ids:
-                if start_id > pid:
-                    boundary_issue_key = ik
-                    break
+            if current_article_rec is not None:
+                # Mid-article non-numeric — treat as part of current article
+                issue_key = current_article_rec.get("issue_key", unique_issues[0])
+                article_issue_sid = section_meta["issue_key_to_sid"].get(
+                    issue_key, section_meta["issue_key_to_sid"][unique_issues[0]]
+                )
+                section_chain = build_article_chain(
+                    [current_article_rec["new_sid"]], article_issue_sid, section_meta
+                )
             else:
-                if issue_start_ids:
-                    boundary_issue_key = issue_start_ids[-1][1]
-            section_chain = build_issue_front_matter_chain(boundary_issue_key, section_meta)
+                # Between issues — boundary page, find next issue
+                boundary_issue_key = unique_issues[0]
+                for start_id, ik in issue_start_ids:
+                    if start_id > pid:
+                        boundary_issue_key = ik
+                        break
+                else:
+                    if issue_start_ids:
+                        boundary_issue_key = issue_start_ids[-1][1]
+                section_chain = build_issue_front_matter_chain(boundary_issue_key, section_meta)
 
         elif pid in page_to_article_sids:
             article_sids = page_to_article_sids[pid]

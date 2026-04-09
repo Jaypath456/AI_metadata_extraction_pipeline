@@ -83,6 +83,29 @@ def normalize_name(name: str):
     # name = re.sub(r"[^a-z\s]", "", name)
     return [token for token in name.split() if token]
 
+def format_author_name(name: str) -> str:
+    """
+    Formats author name to 'Last, First Middle' format.
+    If already in 'Last, First' format, returns as-is.
+    Input: 'Jack Tiedemann' → 'Tiedemann, Jack'
+    Input: 'Steven L. Schwarcz' → 'Schwarcz, Steven L.'
+    Input: 'Tiedemann, Jack' → 'Tiedemann, Jack' (unchanged)
+    """
+    if not name or not name.strip():
+        return name
+
+    # Already in Last, First format
+    if "," in name:
+        return name.strip()
+
+    tokens = name.strip().split()
+    if len(tokens) == 1:
+        return name.strip()
+
+    # Last token is last name, rest are first/middle
+    last = tokens[-1]
+    first_middle = " ".join(tokens[:-1])
+    return f"{last}, {first_middle}"
 
 def extract_first_last(tokens):
     if not tokens:
@@ -386,8 +409,16 @@ def normalize_authors_in_sections(data, candidates=None, db_connection=None, tab
                     print("    Action     : MATCHED but already identical")
                 updated_authors.append(best_match)
             else:
-                print("    Action     : KEPT original")
-                updated_authors.append(author)
+                formated = format_author_name(author)
+                if formated != author:
+                    print("---------------------------- HU ME -------------------------")
+                    print(f"    Action     : FORMATTED -> {formated}")
+                    replaced_authors += 1
+                    updated_authors.append(formated)
+                else:
+                    print("---------------------------- HU TUUUss -------------------------")
+                    print("    Action     : KEPT original")
+                    updated_authors.append(author)
 
         section["authors"] = updated_authors
 
