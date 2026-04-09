@@ -221,7 +221,8 @@ def get_toc_articles(ocr_text, image_path=None):
         "You are part of a development pipeline. "
         "Returning anything other than valid JSON will crash the pipeline.\n\n"
         "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
-        "TASK: Extract all articles from this Table of Contents.\n\n"
+        # "TASK: Extract all articles from this Table of Contents.\n\n". # OLD
+        "TASK: Extract ALL entries from this Table of Contents including articles, editor, notes, comments, and any other named sections.\n\n" # NEW
         "For each article extract:\n"
         "  - title: The full article title as a string\n"
         "  - authors: A list of author names, each as a string\n"
