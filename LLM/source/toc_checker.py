@@ -6,7 +6,7 @@ import time
 
 from .metadata_extractor import load_json, save_json 
 from .ocr import extract_text
-from .llm import extract_toc_page, safe_model_name 
+from .llm import extract_toc_page, safe_model_name, extract_toc_page_strict
 
 # model_name = 'gemma3' 
 # model_name = 'qwen3-vl:8b'        
@@ -61,7 +61,7 @@ def ReturnResults(total_start, count, pages, folder_name="unknown"):
 
     return result_data 
 
-def check_toc(ocr_filepath, folder_path, split_pages, max_page_scan=15): 
+def check_toc(ocr_filepath, folder_path, split_pages, max_page_scan=15, isStrict=False): 
 
     # ── Extract range from split_pages ── 
     start_page = split_pages["start_page"]
@@ -109,7 +109,12 @@ def check_toc(ocr_filepath, folder_path, split_pages, max_page_scan=15):
         print(f"Checking for ToC on page {start_page + i}...")
 
         start = time.time()
-        llm_result = extract_toc_page(entry["ocrText"], image_path=file_path)    
+
+        if(isStrict):
+            llm_result = extract_toc_page_strict(entry["ocrText"], image_path=file_path)  
+        else: 
+            llm_result = extract_toc_page(entry["ocrText"], image_path=file_path)    
+            
         elapsed = round(time.time() - start, 2)
 
         result = llm_result.strip().upper().split()

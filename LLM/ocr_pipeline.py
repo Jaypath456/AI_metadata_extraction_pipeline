@@ -136,7 +136,18 @@ def get_toc_page_scan_count(split_pages, base_folder):
     
     # buffer = 3
     # return count + buffer
-    return count
+
+    print(f"Page Count for {count}") 
+
+    isStrict = False 
+
+    if (count == 0): 
+        count += 1 
+        isStrict = True
+
+    print(f"Page Count for {count} && Is Strict: {isStrict}")  
+
+    return count, isStrict
 
 
 def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath):
@@ -161,14 +172,14 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset or 1, volume, issue_num, start_page)    # if page_offset is 0 
     # metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset)   
 
-    toc_page_scan_count = get_toc_page_scan_count(split_pages, base_folder)
+    toc_page_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
 
     toc_pages = None
 
     if(toc_page_scan_count != 0): 
         print(f"\nTOC page scan count: {toc_page_scan_count}")
         # Table of Contents (ToC) checking process:
-        toc_results = check_toc(ocr_filepath, base_folder, split_pages, toc_page_scan_count) 
+        toc_results = check_toc(ocr_filepath, base_folder, split_pages, toc_page_scan_count, isStrict) 
         # print("TOC Check Results:") 
         # print(json.dumps(toc_results, indent=4)) 
 
@@ -327,7 +338,38 @@ def run_all_journals(data_folder="Input"):
 
     return results
 
+
+# from source.llm import extract_toc_page, extract_toc_page_strict
+
+
+# ocr_p1 = "In This Issue:\n\nINTERNATIONAL LEGAL MECHANISMS TO ACHIEVE ENVIRONMENTAL\nJUSTICE AND ECOSYSTEM BALANCE IN THE GLOBAL SOUTH\n\n2 | Eprrors Note\nby Rebecca Yant and Max Kobernick\n\n4 | BEYOND BorDERS: SOCIOENVIRONMENTAL DISASTERS AND TRANSNATIONAL LITIGATION\nby Helena C. Refosco and Lutiana Valadares\n\n17. | Tue Biccest Carcu: How THE UNFCCC Loss AND DAMAGE MECHANISM AND\nIUU Data SHARING CAN Support PACIFIC ISLANDS AND THEIR TUNA\nby Chloe Wallace (Nguyen)\n\nhttps://www.american.edu/wel/impact/initiatives-programs/environment/\n\n"
+
+# img_path1 = "/Users/anutej/Code/Git/Integrated-Hein/LLM/0001.png"
+
+# ocr_p2 = "BORROWED ROBES: COMPARATIVE INSIGHTS\nON SUA SPONTE AUTHORITY AND AFFIRMATIVE\nDEFENSES\n\nCesare Cavallini*\n\nAbstract\n\nAffirmative defenses are usually the responsibility of litigants; however, U.S. courts increasingly address them sua sponte under the “Gorilla Rule,” stepping in when issues are so obvious that they are overlooked. If unchecked, such interventions risk turning judges into de facto lawmakers, moving away from their neutral role, while appellate guidance offers mixed signals that can leave lower courts uncertain. Lessons from continental civil-law systems, where proactive judicial involvement is common but carefully limited, show a clear way forward: courts can fill procedural and substantive gaps decisively without overstepping their bounds. This approach corrects procedural stagnation and safeguards party autonomy. This Article argues that adopting structured sua sponte authority in some cases can be crucial for raising affirmative defenses, rather than merely optional. When properly calibrated, judicial initiative transforms perceived overreach into a principled tool, enabling courts to address essential issues parties fail to raise, uphold fairness, and deliver justice efficiently—all while respecting the adversarial process and constitutional limits.\n\nCONTENTS\n\nINTRODUCTION ............................................................................. 220\nI. SUA SPONTE JUDICIAL POWER IN THE U.S. (APPELLATE) COURTS: THE INTRICATE LANDSCAPE ..................................................... 224\nA. WAIVER, FORFEITURE, AND PLAIN ERROR. PREMISE ON THE JUDICIAL INITIATIVE IN AFFIRMATIVE DEFENSES. ..................... 224\nB. THE “GORILLA RULE” AND THE UNQUESTIONED SUA SPONTE RELIEF FROM JURISDICTIONAL ISSUES. ........................................ 226\nC. STATUTE OF LIMITATIONS AND QUALIFIED IMMUNITY ............. 228\nD. RES JUDICATA AND ISSUE PRECLUSION ..................................... 236\nII. FINDING THE SUA SPONTE POWER GUIDELINES ....................... 237\nA. THE COURTS’ TOO-DISCRETIONARY POWERS IN ACTING SUA SPONTE: WHAT ABOUT AFFIRMATIVE DEFENSES? ..................... 238\nB. RAISING OR DECIDING ISSUES SUA SPONTE BY COURTS? ...... 242\n\n219"
+
+# img_path2 = "/Users/anutej/Code/Git/Integrated-Hein/LLM/0219.png"
+
+
+# def Is_This_TOC_HARD_Check():
+
+
+#     print("Scanning SDLP Page: Need to Return YES") 
+#     llm_result = extract_toc_page_strict(ocr_p1, image_path=img_path1)    
+#     print(f'SDLP Response: {llm_result}')
+
+
+
+#     print("Scanning BRAN Page: Need to Return YES") 
+#     llm_result_2 = extract_toc_page_strict(ocr_p2, image_path=img_path2)    
+#     print(f'BRAN Response: {llm_result_2}') 
+
+
+
 if __name__ == "__main__": 
+
+    # Is_This_TOC_HARD_Check() 
+
 
     # # # Testing code for running the OCR pipeline: 
     # # run_ocr_pipeline("Input/ajil0120no1") 

@@ -451,6 +451,39 @@ def extract_toc_page(ocr_text, image_path=None):
 
     return raw
 
+def extract_toc_page_strict(ocr_text, image_path=None):  
+
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than YES or NO will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        "TASK: Is this text a Table of Contents (TOC) page from a journal, It mostly has Volume, Issue, Publication Date\n\n"
+        "A Table of Contents page MUST have:\n"
+        "  - Journal Information like Title, Volume, Issue, Publication Date.\n"
+        "  - Multiple article or section titles listed one after another\n"
+        "  - Page numbers associated with those titles, typically at the end of the same line\n"
+        "  - Page numbers should appear in ascending order across entries\n\n"
+        "A Table of Contents page OFTEN has:\n"
+        "  - Author names alongside the titles\n"
+        "  - Short abstracts or descriptions under each entry\n"
+        "  - An organized, repeating structure (title, author, page number)\n\n"
+        "IMPORTANT: A continuation of a TOC is still a TOC, even without a heading or title saying 'Table of Contents'.\n\n"
+        "NOT a Table of Contents: single articles, title pages, bibliographies, indexes, or header-only pages.\n\n"
+        "RULES:\n"
+        "  - Page Numbers must always be present\n"
+        "  - Respond with ONLY the word YES or NO\n"
+        "  - Do NOT explain, justify, or add any other text\n"
+        "  - One word only: YES or NO\n"
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        image_path=image_path
+    )
+
+    return raw
+
 def get_article_page_numbers(ocr_text, image_path=None):  
     system_prompt = (
         "You are part of a development pipeline. "
