@@ -134,8 +134,9 @@ def get_toc_page_scan_count(split_pages, base_folder):
 
     print(f"  toc_page_scan_count: {count} (from structure.yml pages {start_page}–{end_page})")
     
-    buffer = 3
-    return count + buffer
+    # buffer = 3
+    # return count + buffer
+    return count
 
 
 def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath):
@@ -161,14 +162,18 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     # metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset)   
 
     toc_page_scan_count = get_toc_page_scan_count(split_pages, base_folder)
-    print(f"\nTOC page scan count: {toc_page_scan_count}")
-    # Table of Contents (ToC) checking process:
-    toc_results = check_toc(ocr_filepath, base_folder, split_pages, toc_page_scan_count) 
-    # print("TOC Check Results:") 
-    # print(json.dumps(toc_results, indent=4)) 
 
-    # Get Page who has ToC: If not then return None 
-    toc_pages = get_toc_pages(toc_results) 
+    toc_pages = None
+
+    if(toc_page_scan_count != 0): 
+        print(f"\nTOC page scan count: {toc_page_scan_count}")
+        # Table of Contents (ToC) checking process:
+        toc_results = check_toc(ocr_filepath, base_folder, split_pages, toc_page_scan_count) 
+        # print("TOC Check Results:") 
+        # print(json.dumps(toc_results, indent=4)) 
+
+        # Get Page who has ToC: If not then return None 
+        toc_pages = get_toc_pages(toc_results) 
 
     # Return in metadata if we have table of content
     issue_key = str(split_pages["issue"])  # ← use split_pages issue, not issue_list[0]
