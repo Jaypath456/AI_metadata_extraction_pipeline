@@ -180,13 +180,78 @@ def match_sections(gt_sections: dict, cand_sections: dict):
 
     matched_gt_keys = {m["gt_key"] for m in matched}
 
-    # Pass 2 — Title fuzzy match for remaining
+    # # Pass 2 — Title fuzzy match for remaining
+    # for gt_key, gt_sec in gt_sections.items():
+    #     if gt_key in matched_gt_keys:
+    #         continue
+    #     gt_title = (gt_sec.get("title") or "").strip()
+    #     if not gt_title:
+    #         # No title — add as unmatched to highlight it
+    #         matched.append({
+    #             "gt_key":           gt_key,
+    #             "gt_section":       gt_sec,
+    #             "cand_key":         None,
+    #             "cand_section":     None,
+    #             "match_type":       "unmatched",
+    #             "title_similarity": 0.0
+    #         })
+    #         continue
+
+    #     best_score    = 0.0
+    #     best_cand_key = None
+    #     best_cand_sec = None
+
+    #     for cand_key, cand_sec in cand_sections.items():
+    #         if cand_key in used_cand_keys:
+    #             continue
+    #         cand_title      = (cand_sec.get("title") or "").strip()
+
+
+    #         # score           = similarity(gt_title, cand_title)
+    #         # contains        = (gt_title.lower() in cand_title.lower()) or (cand_title.lower() in gt_title.lower())
+    #         # effective_score = max(score, 0.90 if contains else 0.0)
+
+    #         # Normalize for comparison only — originals kept for display
+    #         score    = similarity(normalize_title(gt_title), normalize_title(cand_title))
+    #         contains = (normalize_title(gt_title) in normalize_title(cand_title)) or \
+    #                    (normalize_title(cand_title) in normalize_title(gt_title))
+    #         effective_score = max(score, 0.90 if contains else 0.0)
+
+    #         if effective_score > best_score:
+    #             best_score    = effective_score
+    #             best_cand_key = cand_key
+    #             best_cand_sec = cand_sec
+
+    #     if best_score >= MATCH_THRESHOLD and best_cand_key:
+    #         matched.append({
+    #             "gt_key":           gt_key,
+    #             "gt_section":       gt_sec,
+    #             "cand_key":         best_cand_key,
+    #             "cand_section":     best_cand_sec,
+    #             "match_type":       "title",
+    #             "title_similarity": round(best_score, 3)
+    #         })
+    #         used_cand_keys.add(best_cand_key)
+    #         matched_gt_keys.add(gt_key)
+    #     else:
+    #         matched.append({
+    #             "gt_key":           gt_key,
+    #             "gt_section":       gt_sec,
+    #             "cand_key":         None,
+    #             "cand_section":     None,
+    #             "match_type":       "unmatched",
+    #             "title_similarity": round(best_score, 3)
+    #         })
+    
+    # Pass 2 — Title/Description fuzzy match for remaining
     for gt_key, gt_sec in gt_sections.items():
         if gt_key in matched_gt_keys:
             continue
         gt_title = (gt_sec.get("title") or "").strip()
-        if not gt_title:
-            # No title — add as unmatched to highlight it
+        gt_desc  = (gt_sec.get("description") or "").strip()
+        gt_match_text = gt_title or gt_desc
+
+        if not gt_match_text:
             matched.append({
                 "gt_key":           gt_key,
                 "gt_section":       gt_sec,
@@ -204,17 +269,13 @@ def match_sections(gt_sections: dict, cand_sections: dict):
         for cand_key, cand_sec in cand_sections.items():
             if cand_key in used_cand_keys:
                 continue
-            cand_title      = (cand_sec.get("title") or "").strip()
+            cand_title = (cand_sec.get("title") or "").strip()
+            cand_desc  = (cand_sec.get("description") or "").strip()
+            cand_match_text = cand_title or cand_desc
 
-
-            # score           = similarity(gt_title, cand_title)
-            # contains        = (gt_title.lower() in cand_title.lower()) or (cand_title.lower() in gt_title.lower())
-            # effective_score = max(score, 0.90 if contains else 0.0)
-
-            # Normalize for comparison only — originals kept for display
-            score    = similarity(normalize_title(gt_title), normalize_title(cand_title))
-            contains = (normalize_title(gt_title) in normalize_title(cand_title)) or \
-                       (normalize_title(cand_title) in normalize_title(gt_title))
+            score    = similarity(normalize_title(gt_match_text), normalize_title(cand_match_text))
+            contains = (normalize_title(gt_match_text) in normalize_title(cand_match_text)) or \
+                       (normalize_title(cand_match_text) in normalize_title(gt_match_text))
             effective_score = max(score, 0.90 if contains else 0.0)
 
             if effective_score > best_score:
