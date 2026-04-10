@@ -316,10 +316,20 @@ FIELD_WEIGHTS = {
 
 
 def score_section_pair(gt_sec: dict, cand_sec: dict) -> dict:
-    title_raw = fuzzy_score(gt_sec.get("title", ""), cand_sec.get("title", ""))
 
-    # 95%+ title similarity treated as 100 — typos are acceptable
-    title_score = 1.0 if title_raw >= 0.95 else title_raw
+    gt_title   = (gt_sec.get("title") or "").strip()
+    cand_title = (cand_sec.get("title") or "").strip()
+
+    if not gt_title and not cand_title:
+        title_score = 1.0  # both empty → match
+    else:
+        title_raw   = fuzzy_score(gt_title, cand_title)
+        title_score = 1.0 if title_raw >= 0.95 else title_raw
+
+    # title_raw = fuzzy_score(gt_sec.get("title", ""), cand_sec.get("title", ""))
+
+    # # 95%+ title similarity treated as 100 — typos are acceptable
+    # title_score = 1.0 if title_raw >= 0.95 else title_raw
 
     fields = {
         "title":   title_score,
