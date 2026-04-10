@@ -109,11 +109,6 @@ def get_issue_key_by_description(yml: dict) -> dict:
 
 
 def get_articles_by_issue(yml: dict) -> dict:
-    """
-    Groups article sections by their issue description (e.g. 'Issue 1').
-    Returns {issue_description: {sec_id: section_data}}.
-    Falls back to '_all' if no insection fields found.
-    """
     all_articles = get_article_sections(yml)
 
     # Build reverse map: section_key → issue_description
@@ -123,6 +118,10 @@ def get_articles_by_issue(yml: dict) -> dict:
             desc = (v.get("description") or "").strip()
             if desc:
                 section_key_to_issue_desc[str(k)] = desc
+
+    # No issue sections found → group everything as _all
+    if not section_key_to_issue_desc:
+        return {"_all": all_articles}
 
     has_insection = any(
         v.get("insection") is not None
@@ -135,7 +134,6 @@ def get_articles_by_issue(yml: dict) -> dict:
     grouped = {}
     for sec_id, sec in all_articles.items():
         insection = str(sec.get("insection", "_unknown"))
-        # Map insection key → issue description
         issue_desc = section_key_to_issue_desc.get(insection, insection)
         if issue_desc not in grouped:
             grouped[issue_desc] = {}
