@@ -332,6 +332,7 @@ def is_probably_noncontent(title):
         "cover and back matter",
         "coverandbackmatter",
         "frontmatter",
+        "Issue Information",
     ]
     return any(p in t for p in patterns)
 
