@@ -63,15 +63,6 @@ def ReturnResults(total_start, count, pages, folder_name="unknown"):
 
 def check_toc(ocr_filepath, folder_path, split_pages, max_page_scan=15): 
 
-    valid_extensions = ('.png', '.jpg', '.jpeg', '.tiff', '.bmp')
-    png_folder = os.path.join(folder_path, "png") 
-    files = [f for f in os.listdir(png_folder) if f.lower().endswith(valid_extensions)]
-    # files = [f for f in os.listdir(folder_path) if f.lower().endswith(valid_extensions)]
-    files.sort() 
-
-    total_files = len(files) 
-    print(f"Found {total_files} images in folder: {os.path.basename(folder_path)}")
-
     # ── Extract range from split_pages ── 
     start_page = split_pages["start_page"]
     end_page   = split_pages["end_page"]
