@@ -12,10 +12,10 @@ if __name__ == "__main__":
     from source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
     from source.find_page_offset import get_page_offset_from_split
     from source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
-    from source.metadata_extractor import extract_metadata
+    from source.metadata_extractor import extract_metadata, find_title_page, find_editor_page
     from source.scan_articles import scan_articles
     from source.toc_checker import check_toc
-    from source.llm import model_name
+    from source.llm import model_name, is_title_page
     from source.toc_extractor import get_toc_pages, extract_toc_articles
     from source.ocr import save_logs, set_journal
     from source.split_issue_pages import SplitIssueCount
@@ -24,10 +24,10 @@ else:
     from .source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
     from .source.find_page_offset import get_page_offset_from_split
     from .source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
-    from .source.metadata_extractor import extract_metadata
+    from .source.metadata_extractor import extract_metadata, find_title_page, find_editor_page
     from .source.scan_articles import scan_articles
     from .source.toc_checker import check_toc
-    from .source.llm import model_name
+    from .source.llm import model_name, is_title_page
     from .source.toc_extractor import get_toc_pages, extract_toc_articles
     from .source.ocr import save_logs, set_journal
     from .source.split_issue_pages import SplitIssueCount
@@ -57,7 +57,7 @@ def initiate_temp_files(base_folder):
     return ocr_fp, metadata_fp 
 
 def has_toc(toc_pages) -> bool:
-    return bool(toc_pages)
+    return toc_pages if toc_pages else []
 
 
 def update_title_from_structure(base_folder, metadata_filepath):
@@ -93,7 +93,6 @@ def update_title_from_structure(base_folder, metadata_filepath):
 
     except Exception as e:
         print(f"  Failed to read structure.yml title: {e}")
-
 
 
 def get_toc_page_scan_count(split_pages, base_folder):
@@ -150,6 +149,7 @@ def get_toc_page_scan_count(split_pages, base_folder):
     return count, isStrict
 
 
+
 def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath):
 
     print(f"OCR pipeline Articles Metadata --- Received base_folder: {base_folder}") 
@@ -171,6 +171,14 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     # def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10, volume=None, Issue=None, start_page=None):
     metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset or 1, volume, issue_num, start_page)    # if page_offset is 0 
     # metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset)   
+
+    title = metadata["title"]  
+    # Find Title Page 
+    metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title) 
+
+    # Find Editor Note 
+    # def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1):
+    metadata, editor_title = find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1) 
 
     toc_page_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
 
@@ -207,7 +215,8 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
         print(json.dumps(articles, indent=4))  
 
         if articles:
-            metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key)
+            # metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key)
+            metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_title)
             isCalculated = True 
     
     if not isCalculated:

@@ -2,7 +2,7 @@ import os
 import json
 
 from .ocr import extract_text 
-from .llm import extract_metadata_fields
+from .llm import extract_metadata_fields, is_title_page, is_editor_page
 from .verifier.verify_volume import verify_volume
 from .verifier.verify_date import verify_date
 from .verifier.verify_title import verify_title
@@ -221,6 +221,129 @@ def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10, volume=None,
     print(f"{'='*60}\n")
 
     return metadata
+
+
+def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title):
+
+    metadata = load_json(metadata_filepath)
+
+    ocr_data = load_json(ocr_filepath)
+
+    entries  = ocr_data.get("entries", [])
+
+    ocr_text = entries[pageToFind].get("ocrText", "") 
+    img_path = entries[pageToFind].get("filePath") 
+
+    print(f"\nFinding Title Page on {pageToFind}") 
+
+    # print(f"OCR Text: {ocr_text}\n") 
+    # print(f"Img Path: {img_path}") 
+
+    titlePage, raw = is_title_page(ocr_text, title, image_path=img_path if img_path else None)   
+
+    print(f"Title page on {pageToFind}: {titlePage} --- Raw: {raw}\n")  
+
+    if(titlePage): 
+
+        if "sections" not in metadata:
+            metadata["sections"] = {}
+
+        section = {
+            "title": "Title Page", 
+            "first_page": pageToFind + 1, 
+            "last_page": pageToFind + 1,
+            "type": "titlepage" 
+        }
+
+        section_key = str(len(metadata["sections"]) + 1)
+
+        # Add the section to metadata
+        metadata["sections"][section_key] = section
+
+        # Save the updated metadata
+        save_json(metadata_filepath, metadata)
+
+        print(f"  Title Page found at page {pageToFind}")
+
+    return metadata 
+
+
+def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1):
+    """
+    Iterates through pages to find the editor's note/letter page.
+    Stops when found or MAX_PAGES is reached.
+
+    Args:
+        metadata_filepath: Path to metadata JSON file
+        ocr_filepath: Path to OCR data JSON file
+        MAX_PAGES: Maximum pages to scan
+        start_page: Page number to start scanning from (1-based)
+
+    Returns:
+        tuple: (metadata dict, editor_title or None)
+    """
+
+    metadata = load_json(metadata_filepath)
+    ocr_data = load_json(ocr_filepath)
+    entries = ocr_data.get("entries", [])
+
+    start_index = max(0, start_page - 1)
+
+    print(f"\n{'='*60}")
+    print(f"Editor Page Search")
+    print(f"Pages available: {len(entries)} | Starting from: {start_page} | Max pages: {MAX_PAGES}")
+    print(f"{'='*60}\n")
+
+    editor_title = None
+
+    for i in range(start_index, min(start_index + MAX_PAGES, len(entries))):
+        entry = entries[i]
+        page_num = i + 1
+
+        ocr_text = entry.get("ocrText", "")
+        img_path = entry.get("filePath")
+        file_name = entry.get("fileName", "")
+
+        print(f"--- Page {page_num} ({file_name}) ---")
+
+        if not ocr_text:
+            print(f"    No OCR text. Skipping.")
+            continue
+
+        result, raw = is_editor_page(ocr_text, image_path=img_path if img_path else None)
+
+        print(f"    isEditorPage: {result.get('isEditorPage')} | title: {result.get('title')}")
+
+        if result.get("isEditorPage"):
+            editor_title = result.get("title") or "Editor's Note"
+            editor_authors = result.get("authors") or []
+
+            if "sections" not in metadata:
+                metadata["sections"] = {}
+
+            section_key = str(len(metadata["sections"]) + 1)
+
+            section = {
+                "title": editor_title,
+                "authors": editor_authors,
+                "first_page": page_num,
+                "last_page": page_num,
+                "type": "notes"
+            }
+
+            metadata["sections"][section_key] = section
+            save_json(metadata_filepath, metadata)
+
+            print(f"\n  Editor page found at page {page_num}: '{editor_title}'")
+            print(f"  Saved to sections[{section_key}]")
+            break
+
+    if not editor_title:
+        print(f"\n  No editor page found in first {MAX_PAGES} pages.")
+
+    print(f"{'='*60}\n")
+
+    return metadata, editor_title
 
 
 if __name__ == "__main__":

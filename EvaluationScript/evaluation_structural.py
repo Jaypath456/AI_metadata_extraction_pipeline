@@ -42,6 +42,15 @@ def set_overlap_score(list_a: list, list_b: list) -> tuple[float, dict]:
 
     return score, {"gt_count": count_a, "candidate_count": count_b, "count_match": count_match}
 
+def resolve_insection_label(yml: dict, insection_value) -> str:
+    """Resolve an insection ID to the description/type of the target section."""
+    if not insection_value and insection_value != 0:
+        return ""
+    sections = yml.get("sections", {})
+    for sec_id, sec in sections.items():
+        if str(sec_id) == str(insection_value):
+            return (sec.get("description") or sec.get("type") or "").strip()
+    return str(insection_value)
 
 # ── section extraction ────────────────────────────────────────────────────────
 
@@ -104,7 +113,8 @@ def score_volume(gt_sec: dict, cand_sec: dict | None) -> tuple[dict, dict]:
     return {"score": round(score, 2), "fields": fields}, detail
 
 
-def score_issue(gt_sec: dict, cand_sec: dict | None) -> tuple[dict, dict]:
+def score_issue(gt_sec: dict, cand_sec: dict | None,
+                gt_yml: dict = None, cand_yml: dict = None) -> tuple[dict, dict]:
     if cand_sec is None:
         return {"score": 0.0, "fields": {}}, {"present": False, "score": 0.0}
 
@@ -137,6 +147,10 @@ def score_issue(gt_sec: dict, cand_sec: dict | None) -> tuple[dict, dict]:
         "date":        {"gt": gt_sec.get("date", ""),        "candidate": cand_sec.get("date", ""),        "score": round(fields["date"] * 100, 1)},
         # "citation":  {...}
         "description": {"gt": gt_sec.get("description", ""), "candidate": cand_sec.get("description", ""), "score": round(fields["description"] * 100, 1)},
+        # "insection":   {"gt": gt_sec.get("insection", ""),   "candidate": cand_sec.get("insection", ""),   "score": round(fields["insection"] * 100, 1)},
+        # old:
+        # "insection":   exact_score(str(gt_sec.get("insection", "")), str(cand_sec.get("insection", ""))),
+        # new — resolve to parent section's description before comparing:
         "insection":   {"gt": gt_sec.get("insection", ""),   "candidate": cand_sec.get("insection", ""),   "score": round(fields["insection"] * 100, 1)},
         # "subject":   {...}
         # "countries": {...}
@@ -145,7 +159,8 @@ def score_issue(gt_sec: dict, cand_sec: dict | None) -> tuple[dict, dict]:
     return {"score": round(score, 2), "fields": fields}, detail
 
 
-def score_contents(gt_sec: dict | None, cand_sec: dict | None) -> tuple[dict, dict]:
+def score_contents(gt_sec: dict | None, cand_sec: dict | None,
+                   gt_yml: dict = None, cand_yml: dict = None) -> tuple[dict, dict]:
     if gt_sec is None and cand_sec is None:
         return {"score": 100.0, "fields": {}}, {"present": False, "expected": False, "score": 100.0}
 
@@ -166,7 +181,11 @@ def score_contents(gt_sec: dict | None, cand_sec: dict | None) -> tuple[dict, di
         # "title":       fuzzy_score(...)
         # "citation":    fuzzy_score(...)
         "description": fuzzy_score(gt_sec.get("description", ""),    cand_sec.get("description", "")),
-        "insection":   exact_score(str(gt_sec.get("insection", "")), str(cand_sec.get("insection", ""))),
+        # "insection":   exact_score(str(gt_sec.get("insection", "")), str(cand_sec.get("insection", ""))),
+        "insection":   exact_score(
+            resolve_insection_label(gt_yml, gt_sec.get("insection", "")) if gt_yml else str(gt_sec.get("insection", "")),
+            resolve_insection_label(cand_yml, cand_sec.get("insection", "")) if cand_yml else str(cand_sec.get("insection", "")),
+        ),
         # "insection":   exact_score(...)
     }
 
@@ -286,7 +305,8 @@ def score_structural(candidate: dict, ground_truth: dict) -> tuple[dict, dict]:
         gt_issue_id = gt_issue.get("_sec_id")
 
         # Score the issue itself
-        issue_result, issue_detail = score_issue(gt_issue, cand_issue)
+        # issue_result, issue_detail = score_issue(gt_issue, cand_issue)
+        issue_result, issue_detail = score_issue(gt_issue, cand_issue, ground_truth, candidate)
         issue_detail["match_type"]  = match["match_type"]
         issue_detail["similarity"]  = match["similarity"]
         issue_detail["gt_desc"]     = gt_issue.get("description", "")
@@ -298,7 +318,8 @@ def score_structural(candidate: dict, ground_truth: dict) -> tuple[dict, dict]:
         cand_issue_id = cand_issue.get("_sec_id") if cand_issue else None
         cand_contents = get_contents_for_issue(candidate, cand_issue_id) if cand_issue_id else None
 
-        contents_result, contents_detail = score_contents(gt_contents, cand_contents)
+        # contents_result, contents_detail = score_contents(gt_contents, cand_contents)
+        contents_result, contents_detail = score_contents(gt_contents, cand_contents, ground_truth, candidate)
         contents_detail["for_issue"] = gt_issue.get("description", gt_issue_id)
         contents_scores.append(contents_result.get("score", 0.0))
         contents_details.append(contents_detail)

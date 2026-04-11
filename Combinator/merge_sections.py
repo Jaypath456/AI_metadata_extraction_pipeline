@@ -188,6 +188,11 @@ def fill_empty_fields(base_section, new_section, source_name):
     if not base_section.get("doi", "") and new_section.get("doi", ""):
         base_section["doi"] = new_section["doi"]
 
+    # type — fill if empty (LLM knows titlepage, notes, etc.)
+    if not base_section.get("type", "") and new_section.get("type", ""):
+        base_section["type"] = new_section["type"]
+        print(f"        + Filled type='{new_section['type']}' from {source_name}")
+
     # first_page / last_page — fill if empty
     if not base_section.get("first_page") and new_section.get("first_page"):
         base_section["first_page"] = new_section["first_page"]

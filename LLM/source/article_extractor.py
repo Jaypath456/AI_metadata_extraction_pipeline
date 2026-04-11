@@ -325,7 +325,7 @@ def extract_toc_articles_entries(ocr_filepath, toc_page_numbers, folder_path):
 
     return articles 
 
-def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key="-1"):
+def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key="-1", editor_title=None):
 
     metadata = load_json(metadata_filepath)
 
@@ -334,6 +334,16 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         metadata["pages"] = []
     if "sections" not in metadata:
         metadata["sections"] = {}
+
+    # Filter out editor's note if we already found it
+    if editor_title:
+        original_count = len(articles)
+        articles = [
+            a for a in articles 
+            if a.get("title", "").strip().lower() != editor_title.strip().lower()
+        ]
+        if len(articles) < original_count:
+            print(f"  Removed editor's note '{editor_title}' from articles list")
 
     # Start section key from after existing sections
     section_offset = len(metadata["sections"])
@@ -347,9 +357,6 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         else:
             end_file = end_page
 
-        # doi_result    = extract_article_doi(start_file, end_file, ocr_filepath)
-        # external_link = get_external_link(doi_result["link"]) if doi_result else None
-
         # Page id continues from existing pages
         page_id = len(metadata["pages"]) + 1
 
@@ -362,9 +369,7 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         section = {
             "title":        article.get("title", "") or "",
             "authors":      article.get("authors", []) or [],
-            # "doi":          doi_result.get("doi", "") if doi_result else "",
             "doi":          "",
-            # "external_url": external_link or "",
             "external_url": "",
             "first_page": start_file, 
             "last_page": end_file, 
@@ -378,7 +383,6 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         print(f"  [{i + 1}/{len(articles)}] {str(article.get('title', ''))[:60]}")
         print(f"    Authors: {article.get('authors')}")
         print(f"    Page: {native_page} | File: {start_file}-{end_file}")
-        # print(f"    DOI: {doi_result.get('doi') if doi_result else 'N/A'}")
 
     save_json(metadata_filepath, metadata)
     print(f"\n  {len(articles)} articles saved to: {metadata_filepath}")

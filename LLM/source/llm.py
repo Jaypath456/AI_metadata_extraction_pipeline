@@ -257,6 +257,90 @@ def get_toc_articles(ocr_text, image_path=None):
 
     return result, raw
 
+
+def is_title_page(ocr_text, title, image_path=None):
+    """
+    Asks LLM if this page is the title page of a journal issue.
+
+    Returns:
+        tuple: (bool, str) - True if title page, False otherwise, plus raw response
+    """
+
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than YES or NO will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        f"TASK: Is this the FRONT COVER / TITLE PAGE of the journal '{title}'?\n\n"
+        "Answer YES if you see:\n"
+        f"  - The journal title '{title}' displayed prominently (REQUIRED)\n"
+        "  - Volume or issue number\n"
+        "  - Year or date\n"
+        "  - May include a list of article titles WITHOUT page numbers\n"
+        "  - May include a university seal or logo\n\n"
+        "Answer NO if:\n"
+        "  - The journal title is missing or not prominent\n"
+        "  - Articles are listed WITH PAGE NUMBERS (that's a table of contents)\n"
+        "  - It's the start of an article with body text\n\n"
+        "RULES:\n"
+        "  - Respond with ONLY YES or NO\n"
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Is this the front cover / title page of '{title}'?\n\n{ocr_text}",
+        image_path=image_path
+    )
+
+    return raw.strip().upper().startswith("YES"), raw
+
+
+def is_editor_page(ocr_text, image_path=None):
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        "TASK: Determine if this is an EDITOR'S PAGE and extract the title and authors.\n\n"
+        "An editor's page includes:\n"
+        "  - Letter from the Editor\n"
+        "  - Editor's Note\n"
+        "  - From the Editor\n"
+        "  - Foreword by editor\n"
+        "  - Editor's Letter\n"
+        "  - Introductory text signed by an Editor-in-Chief or Managing Editor\n\n"
+        "This is NOT an editor's page:\n"
+        "  - A regular article with an author (not an editor)\n"
+        "  - A title page or front cover\n"
+        "  - A table of contents\n"
+        "  - A list of editorial board members (masthead)\n\n"
+        "RULES:\n"
+        "  - Return ONLY a JSON object with keys: isEditorPage, title, authors\n"
+        "  - isEditorPage: true or false\n"
+        "  - title: The title of the editor's page or null if not an editor's page\n"
+        "  - authors: A list of author/editor names who signed the page, or [] if none found\n"
+        "  - Do NOT wrap in markdown code fences or add any explanation\n"
+        "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT (if editor's page):\n"
+        '{"isEditorPage": true, "title": "Letter from the Editor", "authors": ["Rebecca Yant", "Max Kobernick"]}\n\n'
+        "EXAMPLE OUTPUT (if not editor's page):\n"
+        '{"isEditorPage": false, "title": null, "authors": []}\n'
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Is this an editor's letter or note? Extract the title and authors if so.\n\n{ocr_text}",
+        image_path=image_path
+    )
+
+    try:
+        result = json.loads(raw)
+        if "authors" not in result:
+            result["authors"] = []
+    except json.JSONDecodeError:
+        result = {"isEditorPage": False, "title": None, "authors": []}
+
+    return result, raw
+
+
 def is_new_article(ocr_text, image_path=None):
     """
     Asks LLM if this page is the start of a new article.

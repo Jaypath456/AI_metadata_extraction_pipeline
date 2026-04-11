@@ -5,8 +5,8 @@ import re
 
 # ── constants ─────────────────────────────────────────────────────────────────
 
-# STRUCTURAL_TYPES = {"volume", "issue", "contents"}
-STRUCTURAL_TYPES = {"volume", "issue", "contents", "titlepage"}
+STRUCTURAL_TYPES = {"volume", "issue", "contents"}
+# STRUCTURAL_TYPES = {"volume", "issue", "contents", "titlepage"}
 # STRUCTURAL_TYPES = {"volume", "issue", "contents", "comments", "titlepage"}
 
 MATCH_THRESHOLD  = 0.85
@@ -320,10 +320,19 @@ def score_section_pair(gt_sec: dict, cand_sec: dict) -> dict:
     gt_title   = (gt_sec.get("title") or "").strip()
     cand_title = (cand_sec.get("title") or "").strip()
 
-    if not gt_title and not cand_title:
-        title_score = 1.0  # both empty → match
-    else:
+    # Fall back to description when title is empty
+    gt_text   = gt_title   or (gt_sec.get("description") or "").strip()
+    cand_text = cand_title or (cand_sec.get("description") or "").strip()
+
+    if not gt_text and not cand_text:
+        title_score = 1.0
+    elif gt_title and cand_title:
+        # Both have titles — compare directly (original behavior)
         title_raw   = fuzzy_score(gt_title, cand_title)
+        title_score = 1.0 if title_raw >= 0.95 else title_raw
+    else:
+        # At least one side uses description fallback
+        title_raw   = fuzzy_score(gt_text, cand_text)
         title_score = 1.0 if title_raw >= 0.95 else title_raw
 
     # title_raw = fuzzy_score(gt_sec.get("title", ""), cand_sec.get("title", ""))
@@ -416,6 +425,49 @@ def score_articles(candidate: dict, ground_truth: dict) -> tuple[dict, dict]:
                 "unmatched_gt":  unmatched,
                 "phantom":       phantom_keys,
             })
+        
+        # Collect phantom candidates from pipeline-only issue groups
+        for issue_id, cand_articles in cand_by_issue.items():
+            if issue_id not in gt_by_issue:
+                for cand_key in cand_articles:
+                    if cand_key not in {m["cand_key"] for m in all_scored_pairs}:
+                        all_phantom_keys.append(cand_key)
+
+        # Cross-group fallback: re-match leftover unmatched GT articles
+        # against leftover phantom candidate articles globally
+        if all_unmatched and all_phantom_keys:
+            leftover_gt = {
+                m["gt_key"]: m["gt_section"]
+                for m in all_unmatched
+            }
+            leftover_cand = {
+                k: cand_all_articles[k]
+                for k in all_phantom_keys
+                if k in cand_all_articles
+            }
+
+            if leftover_gt and leftover_cand:
+                cross_matches, remaining_phantoms = match_sections(
+                    leftover_gt, leftover_cand
+                )
+
+                newly_matched = [
+                    m for m in cross_matches
+                    if m["match_type"] != "unmatched"
+                ]
+                still_unmatched = [
+                    m for m in cross_matches
+                    if m["match_type"] == "unmatched"
+                ]
+
+                for m in newly_matched:
+                    pair_score = score_section_pair(
+                        m["gt_section"], m["cand_section"]
+                    )
+                    all_scored_pairs.append({**m, **pair_score})
+
+                all_unmatched    = still_unmatched
+                all_phantom_keys = remaining_phantoms
 
     else:
         # ── Global fallback matching ──

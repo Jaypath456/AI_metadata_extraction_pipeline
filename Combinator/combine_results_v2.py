@@ -288,6 +288,14 @@ def enrich_crossref_with_pages(crossref_sections, sources):
                     value = donor_section[field]
                     section[field] = int(value) 
                     print(f"      ✓ Section {key}: filled {field}={donor_section[field]} (from {source_name})")
+
+        # Fill type from LLM only — CrossRef never returns type
+        if not section.get("type", ""):
+            llm_sections = donor_lookup.get("llm", {})
+            llm_section  = llm_sections.get(key)
+            if llm_section and llm_section.get("type", ""):
+                section["type"] = llm_section["type"]
+                print(f"      ✓ Section {key}: filled type='{llm_section['type']}' (from llm)") 
  
         enriched[key] = section
  
