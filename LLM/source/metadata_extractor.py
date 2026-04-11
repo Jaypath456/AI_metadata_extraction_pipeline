@@ -249,7 +249,7 @@ def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title):
             metadata["sections"] = {}
 
         section = {
-            "title": "Title Page", 
+            "description": "Title Page", 
             "first_page": pageToFind + 1, 
             "last_page": pageToFind + 1,
             "type": "titlepage" 
@@ -324,7 +324,7 @@ def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1
             section_key = str(len(metadata["sections"]) + 1)
 
             section = {
-                "title": editor_title,
+                "description": editor_title,
                 "authors": editor_authors,
                 "first_page": page_num,
                 "last_page": page_num,
