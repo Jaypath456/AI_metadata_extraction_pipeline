@@ -1,5 +1,8 @@
 import os
 import json
+import string
+import re
+from thefuzz import fuzz
 
 from .ocr import extract_text 
 from .llm import extract_metadata_fields, is_title_page, is_editor_page
@@ -223,7 +226,7 @@ def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10, volume=None,
     return metadata
 
 
-def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title):
+def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title, issue_num):
 
     metadata = load_json(metadata_filepath)
 
@@ -234,14 +237,14 @@ def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title):
     ocr_text = entries[pageToFind].get("ocrText", "") 
     img_path = entries[pageToFind].get("filePath") 
 
-    print(f"\nFinding Title Page on {pageToFind}") 
+    print(f"\nFinding Title Page on {pageToFind + 1}") 
 
     # print(f"OCR Text: {ocr_text}\n") 
     # print(f"Img Path: {img_path}") 
 
     titlePage, raw = is_title_page(ocr_text, title, image_path=img_path if img_path else None)   
 
-    print(f"Title page on {pageToFind}: {titlePage} --- Raw: {raw}\n")  
+    print(f"Title page on {pageToFind + 1}: {titlePage} --- Raw: {raw}\n")  
 
     if(titlePage): 
 
@@ -252,7 +255,9 @@ def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title):
             "description": "Title Page", 
             "first_page": pageToFind + 1, 
             "last_page": pageToFind + 1,
-            "type": "titlepage" 
+            "id": pageToFind + 1, 
+            "type": "titlepage", 
+            "issue": issue_num
         }
 
         section_key = str(len(metadata["sections"]) + 1)
@@ -263,12 +268,50 @@ def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title):
         # Save the updated metadata
         save_json(metadata_filepath, metadata)
 
-        print(f"  Title Page found at page {pageToFind}")
+        # print(f"  Title Page found at page {pageToFind + 1}")
 
     return metadata 
 
 
-def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1):
+def _clean_editor_title(raw_title):
+    prefixes = [
+        "editor's note:", "editors note:", "editor note:",
+        "note from the editor:", "from the editor:",
+        "letter from the editor:", "editor's letter:"
+    ]
+    
+    raw_title_stripped = raw_title.strip()
+    # Normalize apostrophes and lowercase for the check
+    normalized = raw_title_stripped.lower().replace("’", "'")
+
+    matched_prefix_str = ""
+    prefix_length = 0
+
+    for p in prefixes:
+        # Check if the start of our title looks like the prefix (Fuzzy)
+        # We take a slice of the title equal to the length of the prefix
+        title_slice = normalized[:len(p)]
+        
+        # If the slice is a 90%+ match to the prefix
+        if fuzz.ratio(title_slice, p) >= 90:
+            matched_prefix_str = p
+            prefix_length = len(p)
+            break
+
+    if matched_prefix_str:
+        remainder = raw_title_stripped[prefix_length:].strip()
+        # Clean up any leftover punctuation from the start of remainder (like : or -)
+        remainder = re.sub(r'^[:\s\-]+', '', remainder)
+        
+        if remainder:
+            # Format the prefix for returning (e.g., "Editor's Note")
+            formatted_prefix = string.capwords(matched_prefix_str.replace(":", ""))
+            return remainder, formatted_prefix
+
+    return raw_title_stripped, ""
+
+
+def find_editor_page(metadata_filepath, ocr_filepath, start_page=1, MAX_PAGES=10):
     """
     Iterates through pages to find the editor's note/letter page.
     Stops when found or MAX_PAGES is reached.
@@ -295,6 +338,7 @@ def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1
     print(f"{'='*60}\n")
 
     editor_title = None
+    editor_section_data = None
 
     for i in range(start_index, min(start_index + MAX_PAGES, len(entries))):
         entry = entries[i]
@@ -316,6 +360,13 @@ def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1
 
         if result.get("isEditorPage"):
             editor_title = result.get("title") or "Editor's Note"
+
+            print(f"Before Clean Editor: {editor_title}") 
+
+            title, matched_prefix = _clean_editor_title(editor_title)
+
+            print(f"After Clean Editor editor: {title} --- prefix: {matched_prefix}")  
+
             editor_authors = result.get("authors") or []
 
             if "sections" not in metadata:
@@ -324,10 +375,12 @@ def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1
             section_key = str(len(metadata["sections"]) + 1)
 
             section = {
-                "description": editor_title,
+                "title": title,
+                "description": matched_prefix,
                 "authors": editor_authors,
                 "first_page": page_num,
                 "last_page": page_num,
+                "id": page_num, 
                 "type": "notes"
             }
 
@@ -336,6 +389,7 @@ def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1
 
             print(f"\n  Editor page found at page {page_num}: '{editor_title}'")
             print(f"  Saved to sections[{section_key}]")
+            editor_section_data = section
             break
 
     if not editor_title:
@@ -343,7 +397,7 @@ def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1
 
     print(f"{'='*60}\n")
 
-    return metadata, editor_title
+    return metadata, editor_title, editor_section_data
 
 
 if __name__ == "__main__":

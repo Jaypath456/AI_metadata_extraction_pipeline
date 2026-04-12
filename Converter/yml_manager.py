@@ -385,6 +385,22 @@ def collect_unique_issues(input_json):
 
     return sorted(seen, key=sort_key)
 
+def _is_pre_content_type(rec_type: str) -> bool:
+    """Return True for section types that go before the issue/TOC."""
+    return rec_type in ("titlepage",)
+
+
+def _is_editor_type(rec: dict) -> bool:
+    if rec.get("type") == "notes":
+        return True
+    desc = (rec.get("description") or "").lower()
+    if "letter from the editor" in desc or "editor" in desc:
+        return True
+    # Also check title field
+    title = (rec.get("title") or "").lower()
+    if "letter from the editor" in title or "editor" in title:
+        return True
+    return False
 
 def build_article_records_from_json(input_json, skip_probable_matter=True):
 
@@ -409,7 +425,16 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
             raw_last_page_native = sec.get("last_page_native")
             end_native = normalize_text(raw_last_page_native) if raw_last_page_native is not None else ""
 
-            issue_key = normalize_text(sec.get("issue", "1"))
+            issue_key = normalize_text(sec.get("issue", ""))
+            if not issue_key:
+                # Sections without explicit issue (titlepage, editor) inherit
+                # the first issue from input_json
+                raw_issue = input_json.get("issue", "1")
+                if isinstance(raw_issue, list) and raw_issue:
+                    issue_key = normalize_text(raw_issue[0])
+                else:
+                    issue_key = normalize_text(raw_issue) if raw_issue else "1"
+
             creators = build_creator_list(sec)
             doi = normalize_text(sec.get("doi", ""))
             external_url = normalize_text(sec.get("external_url", sec.get("url", "")))
@@ -438,6 +463,8 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
                 "date": sec_date,
                 "release_date": release_date,
                 "orcid": orcid,
+                "first_page":    sec.get("first_page"),
+                "last_page":     sec.get("last_page"),
             })
 
     else:
@@ -527,7 +554,14 @@ def should_use_repeating_one_logic(article_records):
         return False
 
     # Only consider mappable records for this heuristic
-    start_natives = [rec["start_native"] for rec in article_records if rec.get("page_mappable")]
+    # Exclude editor/notes and titlepage records — they can have native "1" 
+    # incorrectly and trigger this logic when they shouldn't
+    start_natives = [
+        rec["start_native"] for rec in article_records
+        if rec.get("page_mappable")
+        and not _is_editor_type(rec)
+        and not _is_pre_content_type(rec.get("type", ""))
+    ]
     one_count = sum(1 for x in start_natives if x == "1")
     return one_count >= 2
 
@@ -623,61 +657,102 @@ def build_sections(article_records, input_json):
     unique_issues = collect_unique_issues(input_json)
 
     volume_sid = VOLUME_SECTION_ID
-
-    issue_key_to_sid = {}
     next_sid = volume_sid + 1
-    for issue_key in unique_issues:
-        issue_key_to_sid[issue_key] = next_sid
-        next_sid += 1
-
-    toc_sid = None
-    issue_key_to_toc_sid = {}
-    for issue_key in unique_issues:
-        if is_toc_enabled_for_issue(input_json, issue_key):
-            issue_key_to_toc_sid[issue_key] = next_sid
-            next_sid += 1
-
-    article_start_sid = next_sid
 
     new_sections = {volume_sid: build_volume_section()}
 
-    for issue_key in unique_issues:
-        sid = issue_key_to_sid[issue_key]
-        new_sections[sid] = build_issue_section(issue_key, input_json, volume_sid)
-
-    for issue_key, toc_sid in issue_key_to_toc_sid.items():
-        issue_sid = issue_key_to_sid[issue_key]
-        new_sections[toc_sid] = build_toc_section(issue_sid)
-
-    next_sid = article_start_sid
+    # Group records by issue, then separate types
+    records_by_issue = {}
     for rec in article_records:
-        rec["new_sid"] = next_sid
+        ik = rec.get("issue_key", unique_issues[0])
+        records_by_issue.setdefault(ik, []).append(rec)
 
-        article_issue_key = rec.get("issue_key", unique_issues[0])
-        article_issue_sid = issue_key_to_sid.get(
-            article_issue_key,
-            issue_key_to_sid[unique_issues[0]]
-        )
+    issue_key_to_sid = {}
+    issue_key_to_toc_sid = {}
 
-        new_sec = build_empty_section()
-        new_sec["type"] = rec["type"]
-        new_sec["title"] = rec["title"]
-        new_sec["creator"] = rec["creator"]
-        new_sec["doi"] = rec["doi"]
-        new_sec["external_url"] = rec["external_url"]
-        new_sec["subject"] = rec["subject"]
-        new_sec["description"] = rec["description"]
-        new_sec["orcid"] = rec["orcid"]
-        new_sec["citation"] = rec["citation"]
-        new_sec["insection"] = article_issue_sid
+    for issue_key in unique_issues:
+        issue_recs = records_by_issue.get(issue_key, [])
 
-        if rec["date"]:
-            new_sec["date"] = rec["date"]
-        if rec["release_date"]:
-            new_sec["release_date"] = rec["release_date"]
+        titlepage_recs = [r for r in issue_recs if _is_pre_content_type(r.get("type", ""))]
+        editor_recs    = [r for r in issue_recs if _is_editor_type(r)]
+        article_recs   = [r for r in issue_recs
+                          if not _is_pre_content_type(r.get("type", ""))
+                          and not _is_editor_type(r)]
 
-        new_sections[next_sid] = new_sec
+        # 1. TitlePage (under volume)
+        for rec in titlepage_recs:
+            rec["new_sid"] = next_sid
+            new_sec = build_empty_section()
+            new_sec["type"]         = rec["type"]
+            new_sec["title"]        = rec["title"]
+            new_sec["creator"]      = rec["creator"]
+            new_sec["doi"]          = rec["doi"]
+            new_sec["external_url"] = rec["external_url"]
+            new_sec["subject"]      = rec["subject"]
+            new_sec["description"]  = rec["description"]
+            new_sec["orcid"]        = rec["orcid"]
+            new_sec["citation"]     = rec["citation"]
+            new_sec["insection"]    = volume_sid
+            if rec["date"]:
+                new_sec["date"] = rec["date"]
+            if rec["release_date"]:
+                new_sec["release_date"] = rec["release_date"]
+            new_sections[next_sid] = new_sec
+            next_sid += 1
+
+        # 2. Issue
+        issue_key_to_sid[issue_key] = next_sid
+        new_sections[next_sid] = build_issue_section(issue_key, input_json, volume_sid)
+        issue_sid = next_sid
         next_sid += 1
+
+        # 3. TOC
+        if is_toc_enabled_for_issue(input_json, issue_key):
+            issue_key_to_toc_sid[issue_key] = next_sid
+            new_sections[next_sid] = build_toc_section(issue_sid)
+            next_sid += 1
+
+        # 4. Editor
+        for rec in editor_recs:
+            rec["new_sid"] = next_sid
+            new_sec = build_empty_section()
+            new_sec["type"]         = rec["type"]
+            new_sec["title"]        = rec["title"]
+            new_sec["creator"]      = rec["creator"]
+            new_sec["doi"]          = rec["doi"]
+            new_sec["external_url"] = rec["external_url"]
+            new_sec["subject"]      = rec["subject"]
+            new_sec["description"]  = rec["description"]
+            new_sec["orcid"]        = rec["orcid"]
+            new_sec["citation"]     = rec["citation"]
+            new_sec["insection"]    = issue_sid
+            if rec["date"]:
+                new_sec["date"] = rec["date"]
+            if rec["release_date"]:
+                new_sec["release_date"] = rec["release_date"]
+            new_sections[next_sid] = new_sec
+            next_sid += 1
+
+        # 5. Regular articles
+        for rec in article_recs:
+            rec["new_sid"] = next_sid
+            new_sec = build_empty_section()
+            new_sec["type"]         = rec["type"]
+            new_sec["title"]        = rec["title"]
+            new_sec["creator"]      = rec["creator"]
+            new_sec["doi"]          = rec["doi"]
+            new_sec["external_url"] = rec["external_url"]
+            new_sec["subject"]      = rec["subject"]
+            new_sec["description"]  = rec["description"]
+            new_sec["orcid"]        = rec["orcid"]
+            new_sec["citation"]     = rec["citation"]
+            new_sec["insection"]    = issue_sid
+            if rec["date"]:
+                new_sec["date"] = rec["date"]
+            if rec["release_date"]:
+                new_sec["release_date"] = rec["release_date"]
+            new_sections[next_sid] = new_sec
+            next_sid += 1
 
     first_toc_sid = next(iter(issue_key_to_toc_sid.values()), None)
 
@@ -686,7 +761,7 @@ def build_sections(article_records, input_json):
         "issue_key_to_sid": issue_key_to_sid,
         "issue_key_to_toc_sid": issue_key_to_toc_sid,
         "toc": first_toc_sid,
-        "article_start": article_start_sid,
+        "article_start": volume_sid + 1,
         "unique_issues": unique_issues,
     }
 
@@ -849,16 +924,63 @@ def build_output(input_json, structure_yml, skip_probable_matter=True):
                     [current_article_rec["new_sid"]], article_issue_sid, section_meta
                 )
             else:
-                # Between issues — boundary page, find next issue
-                boundary_issue_key = unique_issues[0]
-                for start_id, ik in issue_start_ids:
-                    if start_id > pid:
-                        boundary_issue_key = ik
-                        break
+                # Check TOC pages first (known from pipeline detection)
+                toc_pages = []
+                toc_data = input_json.get("TOC", {})
+                if isinstance(toc_data, dict):
+                    for pages_list in toc_data.values():
+                        if isinstance(pages_list, list):
+                            toc_pages.extend(pages_list)
+
+                if toc_pages and pid in toc_pages:
+                    boundary_issue_key = unique_issues[0]
+                    for start_id, ik in issue_start_ids:
+                        if start_id > pid:
+                            boundary_issue_key = ik
+                            break
+                    else:
+                        if issue_start_ids:
+                            boundary_issue_key = issue_start_ids[-1][1]
+                    section_chain = build_issue_front_matter_chain(boundary_issue_key, section_meta)
                 else:
-                    if issue_start_ids:
-                        boundary_issue_key = issue_start_ids[-1][1]
-                section_chain = build_issue_front_matter_chain(boundary_issue_key, section_meta)
+                    # Find the owning section by first_page ranges
+                    matched_rec = None
+                    sections_with_fp = sorted(
+                        [r for r in usable_articles if r.get("first_page") is not None],
+                        key=lambda r: r["first_page"]
+                    )
+                    for idx_r, rec in enumerate(sections_with_fp):
+                        fp = rec["first_page"]
+                        if idx_r + 1 < len(sections_with_fp):
+                            upper = sections_with_fp[idx_r + 1]["first_page"] - 1
+                        else:
+                            upper = pid
+                        if fp <= pid <= upper:
+                            matched_rec = rec
+                            break
+
+                    if matched_rec and "new_sid" in matched_rec:
+                        matched_sec = new_sections.get(matched_rec["new_sid"], {})
+                        if matched_sec.get("type") == "titlepage":
+                            section_chain = [matched_rec["new_sid"], section_meta["volume"]]
+                        else:
+                            mk = matched_rec.get("issue_key", unique_issues[0])
+                            matched_issue_sid = section_meta["issue_key_to_sid"].get(
+                                mk, section_meta["issue_key_to_sid"][unique_issues[0]]
+                            )
+                            section_chain = build_article_chain(
+                                [matched_rec["new_sid"]], matched_issue_sid, section_meta
+                            )
+                    else:
+                        boundary_issue_key = unique_issues[0]
+                        for start_id, ik in issue_start_ids:
+                            if start_id > pid:
+                                boundary_issue_key = ik
+                                break
+                        else:
+                            if issue_start_ids:
+                                boundary_issue_key = issue_start_ids[-1][1]
+                        section_chain = build_issue_front_matter_chain(boundary_issue_key, section_meta)
 
         elif pid in page_to_article_sids:
             article_sids = page_to_article_sids[pid]

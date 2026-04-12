@@ -82,12 +82,9 @@ def score_page_pair(gt_page: dict, cand_page: dict,
     gt_primary_title   = resolve_primary_section_title(gt_chain,   gt_title_map)
     cand_primary_title = resolve_primary_section_title(cand_chain, cand_title_map)
 
-    # Compare by title with 95% waiver for minor differences
-    if gt_primary_title and cand_primary_title:
-        sim = similarity(gt_primary_title, cand_primary_title)
-        primary_section_score = 1.0 if sim >= 0.95 else sim
-    else:
-        primary_section_score = 1.0 if gt_primary_title == cand_primary_title else 0.0
+    # Binary: page either belongs to the correct article or it doesn't
+    sim = similarity(gt_primary_title, cand_primary_title) if (gt_primary_title and cand_primary_title) else (1.0 if gt_primary_title == cand_primary_title else 0.0)
+    primary_section_score = 1.0 if sim >= 0.90 else 0.0
 
     weights = {
         "native":          0.50,

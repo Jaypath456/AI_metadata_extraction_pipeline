@@ -2,12 +2,19 @@ import os
 import json
 import re 
 import requests
+import string
 
 from .metadata_extractor import load_json, save_json
 from .ocr import extract_text
 from .llm import extract_article_fields, get_toc_articles
 from .verifier.verify_article_title import verify_article_title
 from .verifier.verify_article_authors import verify_article_authors
+from thefuzz import fuzz # pip install thefuzz
+
+def _is_fuzzy_match(s1, s2, threshold=95):
+    if not s1 or not s2:
+        return False
+    return fuzz.ratio(s1.lower(), s2.lower()) >= threshold
 
 def extract_doi(ocr_text):
     """
@@ -325,25 +332,152 @@ def extract_toc_articles_entries(ocr_filepath, toc_page_numbers, folder_path):
 
     return articles 
 
-def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key="-1", editor_title=None):
+
+def _clean_editor_title(raw_title):
+    prefixes = [
+        "editor's note:", "editors note:", "editor note:",
+        "note from the editor:", "from the editor:",
+        "letter from the editor:", "editor's letter:"
+    ]
+    
+    raw_title_stripped = raw_title.strip()
+    # Normalize apostrophes and lowercase for the check
+    normalized = raw_title_stripped.lower().replace("’", "'")
+
+    matched_prefix_str = ""
+    prefix_length = 0
+
+    for p in prefixes:
+        # Check if the start of our title looks like the prefix (Fuzzy)
+        # We take a slice of the title equal to the length of the prefix
+        title_slice = normalized[:len(p)]
+        
+        # If the slice is a 90%+ match to the prefix
+        if fuzz.ratio(title_slice, p) >= 90:
+            matched_prefix_str = p
+            prefix_length = len(p)
+            break
+
+    if matched_prefix_str:
+        remainder = raw_title_stripped[prefix_length:].strip()
+        # Clean up any leftover punctuation from the start of remainder (like : or -)
+        remainder = re.sub(r'^[:\s\-]+', '', remainder)
+        
+        if remainder:
+            # Format the prefix for returning (e.g., "Editor's Note")
+            formatted_prefix = string.capwords(matched_prefix_str.replace(":", ""))
+            return remainder, formatted_prefix
+
+    return raw_title_stripped, ""
+
+
+def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key="-1", editor_section=None):
 
     metadata = load_json(metadata_filepath)
 
-    # ── Don't reset — append to existing pages and sections ──
     if "pages" not in metadata:
         metadata["pages"] = []
     if "sections" not in metadata:
         metadata["sections"] = {}
 
-    # Filter out editor's note if we already found it
-    if editor_title:
+    def _clean(s):
+            s = re.sub(r'[^\w\s]', '', s.lower())
+            return re.sub(r'\s+', ' ', s).strip()
+
+    # Filter out TOC articles that duplicate the already-found editor section
+    if editor_section:
+        # 1. Get existing data from the editor section
+        exist_title = (editor_section.get("title") or "").strip()
+        exist_desc  = (editor_section.get("description") or "").strip()
+        
+        # We clean these once for easier matching
+        clean_exist_title = _clean(exist_title)
+        clean_exist_desc = _clean(exist_desc)
+
         original_count = len(articles)
-        articles = [
-            a for a in articles 
-            if a.get("title", "").strip().lower() != editor_title.strip().lower()
-        ]
+        filtered = []
+
+        for i, a in enumerate(articles):
+            toc_raw_title = (a.get("title") or "").strip()
+    
+            # 1. Split TOC title into Components
+            toc_title_part, toc_prefix_part = _clean_editor_title(toc_raw_title)
+            
+            is_duplicate = False
+
+            # 2. Match Logic
+
+            # Check 1: Does the remainder match the existing Title?
+            if _is_fuzzy_match(toc_title_part, exist_title):
+                is_duplicate = True
+                
+            # Check 2: Does the TOC title part match the existing Description?
+            # (Covers cases where the TOC Title is just "Editor's Note")
+            elif _is_fuzzy_match(toc_title_part, exist_desc):
+                is_duplicate = True
+                
+            # Check 3: Does the prefix part match the existing Description?
+            elif toc_prefix_part and _is_fuzzy_match(toc_prefix_part, exist_desc):
+                is_duplicate = True
+            
+            # # Priority 1: Compare Titles (if both exist)
+            # if clean_exist_title and clean_toc_title:
+            #     if _is_fuzzy_match(clean_exist_title, clean_toc_title):
+            #         is_duplicate = True
+            
+            # # Priority 2: If no title match, compare TOC prefix to existing Description
+            # # This catches cases where one side only says "Editor's Note"
+            # if not is_duplicate:
+            #     if _is_fuzzy_match(clean_exist_desc, clean_toc_prefix) or \
+            #     _is_fuzzy_match(clean_exist_desc, clean_toc_title):
+            #         is_duplicate = True
+
+            if is_duplicate:
+                print(f"  Skipping duplicate: '{toc_raw_title}' matched existing editor section.")
+                
+                toc_page = a.get("page")
+                if toc_page is not None:
+                    # Update local tracker
+                    editor_section["first_page_native"] = toc_page
+
+                    # how do I implement last page over here. 
+                    if i < len(articles) - 1:
+                        end_file_value = int(articles[i + 1].get("page", 0)) 
+                    else:
+                        end_file_value = end_page
+                    
+                    # 3. Update the global metadata dictionary
+                    for sk, sv in metadata.get("sections", {}).items():
+                        # Identify the correct section to update
+                        # We match by type and fuzzy title/desc to be sure
+                        if sv.get("type") == "notes" and (
+                            _is_fuzzy_match(_clean(sv.get("title", "")), toc_title_part) or 
+                            _is_fuzzy_match(_clean(sv.get("description", "")), clean_exist_desc)
+                        ):
+                            # Update native page
+                            sv["first_page_native"] = toc_page
+                            sv["last_page_native"] = end_file_value - 1    # how to call the last page here 
+
+                            temp_first = sv["first_page"] 
+                            difference = end_file_value - toc_page
+                            sv["last_page"] = temp_first + difference - 1
+                            
+                            # Fill in missing Title if TOC has a better one
+                            if not sv.get("title") or not sv.get("title").strip():
+                                sv["title"] = toc_title_part
+                            
+                            # Fill in missing Description (Prefix)
+                            if not sv.get("description") or not sv.get("description").strip():
+                                sv["description"] = toc_prefix_part 
+                            
+                            break
+                continue
+
+            filtered.append(a)
+
+        articles = filtered
         if len(articles) < original_count:
-            print(f"  Removed editor's note '{editor_title}' from articles list")
+            print(f"  Removed {original_count - len(articles)} duplicate(s) of editor section")
 
     # Start section key from after existing sections
     section_offset = len(metadata["sections"])

@@ -172,13 +172,14 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset or 1, volume, issue_num, start_page)    # if page_offset is 0 
     # metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset)   
 
-    title = metadata["title"]  
-    # Find Title Page 
-    metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title) 
+    if(issue_num == '1'): 
+        title = metadata["title"]  
+        # Find Title Page 
+        metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num) 
 
     # Find Editor Note 
     # def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1):
-    metadata, editor_title = find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1) 
+    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, start_page, MAX_PAGES=10)
 
     toc_page_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
 
@@ -216,7 +217,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
         if articles:
             # metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key)
-            metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_title)
+            metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section)
             isCalculated = True 
     
     if not isCalculated:
