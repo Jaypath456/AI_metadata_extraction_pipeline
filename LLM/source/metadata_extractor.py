@@ -287,10 +287,9 @@ def _clean_editor_title(raw_title):
         "editor's note:", "editors note:", "editor note:",
         "note from the editor:", "from the editor:",
         "letter from the editor:", "editor's letter:",
-        # ── WITHOUT colon — entire title is the prefix ──
         "editor's note", "editors note", "editors' note",
         "editor note", "from the editor", "letter from the editor",
-        "editor's letter", "foreword", "preface",
+        "editor's letter", "preface",
     ]
     
     raw_title_stripped = raw_title.strip()
@@ -320,7 +319,7 @@ def _clean_editor_title(raw_title):
     return raw_title_stripped, ""
 
 
-def find_editor_page(metadata_filepath, ocr_filepath, start_page=1, MAX_PAGES=10):
+def find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page=1, MAX_PAGES=10):
     """
     Iterates through pages to find the editor's note/letter page.
     Stops when found or MAX_PAGES is reached.
@@ -396,6 +395,7 @@ def find_editor_page(metadata_filepath, ocr_filepath, start_page=1, MAX_PAGES=10
                 "first_page": page_num,
                 "last_page": page_num,
                 "id": page_num, 
+                "issue": issue_num, 
                 "type": "notes"
             }
 

@@ -163,6 +163,8 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     start_page = split_pages["start_page"]
     end_page   = split_pages["end_page"]
 
+    print(f"\n\n\nCURRENT ISSUE: {issue_num}\n\n\n")
+
     # Set current journal for logging context
     journal_name = os.path.basename(base_folder)
     set_journal(journal_name) 
@@ -176,13 +178,13 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     # Extract and verify metadata: 
     metadata = extract_metadata(ocr_filepath, metadata_filepath, toc_page_scan_count, volume, issue_num, start_page)    
 
-    if(issue_num == '1'): 
+    if(str(issue_num) == '1' or int(issue_num) == 1): 
         title = metadata["title"]  
         # Find Title Page 
         metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num) 
 
     # Find Editor Note 
-    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, start_page, toc_page_scan_count)
+    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, toc_page_scan_count)
 
     toc_pages = None
 
@@ -266,7 +268,7 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
             title    = metadata.get("title", "")
             metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num)
 
-        metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, start_page, MAX_META_PAGES)
+        metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, MAX_META_PAGES)
     else:
         # ── Skip heavy scans — load existing metadata and reuse date ──
         print(f"  Skipping metadata/editor scan for Issue {issue_num} (isScanPages=False)")

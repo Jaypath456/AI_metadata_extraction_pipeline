@@ -85,13 +85,13 @@ def check_toc(ocr_filepath, folder_path, split_pages, max_page_scan=15, isStrict
             # Update ocrText in the entry for future use 
             entry["ocrText"] = ocr_text 
 
-        print(f"Checking for ToC on page {start_page + i}...")
-
         start = time.time()
 
         if(isStrict):
+            print(f"Checking for ToC STRICT on page {start_page + i}...") 
             llm_result = extract_toc_page_strict(entry["ocrText"], image_path=file_path)  
         else: 
+            print(f"Checking for ToC on page {start_page + i}...")
             llm_result = extract_toc_page(entry["ocrText"], image_path=file_path)    
             
         elapsed = round(time.time() - start, 2)
