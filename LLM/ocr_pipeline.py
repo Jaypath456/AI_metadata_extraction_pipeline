@@ -171,10 +171,10 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     page_offset = get_page_offset_from_split(split_pages)  
     print(f"\nEstimated page offset: {page_offset}")  
 
+    toc_page_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
+
     # Extract and verify metadata: 
-    # def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10, volume=None, Issue=None, start_page=None):
-    metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset or 1, volume, issue_num, start_page)    # if page_offset is 0 
-    # metadata = extract_metadata(ocr_filepath, metadata_filepath, page_offset)   
+    metadata = extract_metadata(ocr_filepath, metadata_filepath, toc_page_scan_count, volume, issue_num, start_page)    
 
     if(issue_num == '1'): 
         title = metadata["title"]  
@@ -182,10 +182,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
         metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num) 
 
     # Find Editor Note 
-    # def find_editor_page(metadata_filepath, ocr_filepath, MAX_PAGES=10, start_page=1):
-    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, start_page, MAX_PAGES=10)
-
-    toc_page_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
+    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, start_page, toc_page_scan_count)
 
     toc_pages = None
 
@@ -566,9 +563,10 @@ def ocr_pipeline_entry_point(base_folder, Issue = [], volume=None):
 
 
     if(isDuplicate):
-        print("Duplicate boundrioes detected")
+        print("\n\n\nDuplicate boundrioes detected\n\n\n")
         metadata = ocr_pipeline_articles_metadata_no_split(base_folder, split_Pages[0], Issue, volume, metadata_filepath, ocr_filepath)
     else:     
+        print("\n\n\nIdeal Pipeline: No duplicate boundaries detected, processing each issue split separately\n\n\n")
         for split_page in split_Pages:
             metadata = ocr_pipeline_articles_metadata(base_folder, split_page, volume, metadata_filepath, ocr_filepath)   
 
