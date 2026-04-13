@@ -210,22 +210,23 @@ def main() -> None:
         else:
             logging.warning("Converter did not generate output for folder=%s", folder.name)
 
+        
+        elapsed = round(time.time() - start, 2) 
+        hours = int(elapsed // 3600)
+        mins  = int((elapsed % 3600) // 60)
+        secs  = int(elapsed % 60) 
+        print(f"  Pipleline completed for {folder.name} in {elapsed} i.e. {hours:02d}:{mins:02d}:{secs:02d}") 
+
+        # Construct the path: project_root / Output / journal_name
+        evaluation_path = project_root / "Output" / f"{folder.name}.yml"
+        
+        # Pass it as a string (or omit str() if your function accepts Path objects)
+        eval_json = evaluationScore(str(evaluation_path))
+
+        save_final_metrics(llm_token_filepath, eval_json, elapsed) 
+
     logging.info("Finished processing %s folder(s)", processed_count)
     print(f"Finished processing {processed_count} folder(s)")
-
-    elapsed = round(time.time() - start, 2) 
-    hours = int(elapsed // 3600)
-    mins  = int((elapsed % 3600) // 60)
-    secs  = int(elapsed % 60) 
-    print(f"  Pipleline completed for {folder.name} in {elapsed} i.e. {hours:02d}:{mins:02d}:{secs:02d}") 
-
-    # Construct the path: project_root / Output / journal_name
-    evaluation_path = project_root / "Output" / f"{folder.name}.yml"
-    
-    # Pass it as a string (or omit str() if your function accepts Path objects)
-    eval_json = evaluationScore(str(evaluation_path))
-
-    save_final_metrics(llm_token_filepath, eval_json, elapsed) 
 
 import os
 import json
