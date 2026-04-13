@@ -336,7 +336,7 @@ def is_editor_page(ocr_text, image_path=None):
         "  - Do NOT wrap in markdown code fences or add any explanation\n"
         "  - Output must be parseable by json.loads() directly\n\n"
         "EXAMPLE OUTPUT (if editor's page):\n"
-        '{"isEditorPage": true, "title": "Letter from the Editor", "authors": ["Rebecca Yant", "Max Kobernick"]}\n\n'
+        '{"isEditorPage": true, "title": "Editors Note: Something", "authors": ["Rebecca Yant", "Max Kobernick"]}\n\n'
         "EXAMPLE OUTPUT (if not editor's page):\n"
         '{"isEditorPage": false, "title": null, "authors": []}\n'
     )

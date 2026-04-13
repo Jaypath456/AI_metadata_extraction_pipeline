@@ -337,22 +337,21 @@ def _clean_editor_title(raw_title):
     prefixes = [
         "editor's note:", "editors note:", "editor note:",
         "note from the editor:", "from the editor:",
-        "letter from the editor:", "editor's letter:"
+        "letter from the editor:", "editor's letter:",
+        # ── WITHOUT colon — entire title is the prefix ──
+        "editor's note", "editors note", "editors' note",
+        "editor note", "from the editor", "letter from the editor",
+        "editor's letter", "foreword", "preface",
     ]
     
     raw_title_stripped = raw_title.strip()
-    # Normalize apostrophes and lowercase for the check
-    normalized = raw_title_stripped.lower().replace("’", "'")
+    normalized = raw_title_stripped.lower().replace("\u2019", "'").replace("'", "'")
 
     matched_prefix_str = ""
     prefix_length = 0
 
     for p in prefixes:
-        # Check if the start of our title looks like the prefix (Fuzzy)
-        # We take a slice of the title equal to the length of the prefix
         title_slice = normalized[:len(p)]
-        
-        # If the slice is a 90%+ match to the prefix
         if fuzz.ratio(title_slice, p) >= 90:
             matched_prefix_str = p
             prefix_length = len(p)
@@ -360,13 +359,14 @@ def _clean_editor_title(raw_title):
 
     if matched_prefix_str:
         remainder = raw_title_stripped[prefix_length:].strip()
-        # Clean up any leftover punctuation from the start of remainder (like : or -)
         remainder = re.sub(r'^[:\s\-]+', '', remainder)
-        
+        formatted_prefix = string.capwords(matched_prefix_str.replace(":", ""))
+
         if remainder:
-            # Format the prefix for returning (e.g., "Editor's Note")
-            formatted_prefix = string.capwords(matched_prefix_str.replace(":", ""))
             return remainder, formatted_prefix
+        else:
+            # Entire title was the prefix — return empty title, prefix as description
+            return "", formatted_prefix
 
     return raw_title_stripped, ""
 
@@ -552,7 +552,7 @@ def extract_toc_articles_entries_sequence(ocr_filepath, toc_page_numbers, folder
             if not ocr_text.strip():
                 print(f"  OCR returned empty for page {page_num}. Skipping.")
                 continue
-            
+
         # print(f"\n  Extracting articles from TOC page {page_num}...")
         # articles, raw = get_toc_articles(ocr_text, image_path=img_path if img_path else None)
 

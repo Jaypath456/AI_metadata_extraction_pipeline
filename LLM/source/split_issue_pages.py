@@ -127,23 +127,48 @@ def SplitIssueCount(issue_list: list, base_folder: str) -> list:
     isDuplicate = False
 
     # ── Multiple issues ──
-    if len(boundaries) != total_issues:
-        print(f"  ⚠ Expected {total_issues} boundaries but found {len(boundaries)}")
+    if len(boundaries) == 0:
+        # No boundaries at all — can't split, use duplicate path
+        print(f"  ⚠ No boundaries found — cannot split")
         isDuplicate = True
+
+    elif len(boundaries) < total_issues:
+        print(f"  ⚠ Only {len(boundaries)} boundary(ies) for {total_issues} issues")
+        print(f"  → Partial structure: building splits from available boundaries")
+        # isDuplicate stays False
 
     split_issues = []
 
-    for idx, issue_num in enumerate(issue_list):
-        start_page = boundaries[idx] if idx < len(boundaries) else pages[0]
+    if isDuplicate:
+        # Return full range for both issues (existing behaviour)
+        for issue_num in issue_list:
+            split_issues.append({
+                "issue":             int(issue_num),
+                "start_page":        pages[0]["id"],
+                "start_page_native": str(pages[0].get("native", "")),
+                "end_page":          last_page["id"],
+                "end_page_native":   str(last_page.get("native", "")),
+            })
+        return split_issues, True
 
-        if idx + 1 < len(boundaries):
-            next_boundary_id = boundaries[idx + 1]["id"]
-            end_page = next(
-                (p for p in reversed(pages) if p["id"] < next_boundary_id),
-                start_page
-            )
+    for idx, issue_num in enumerate(issue_list):
+        if idx < len(boundaries):
+            start_page = boundaries[idx]
+            if idx + 1 < len(boundaries):
+                next_boundary_id = boundaries[idx + 1]["id"]
+                end_page = next(
+                    (p for p in reversed(pages) if p["id"] < next_boundary_id),
+                    start_page
+                )
+            else:
+                end_page = last_page
         else:
-            end_page = last_page
+            # Issue already assigned in structure.yml — pages before first boundary
+            start_page = pages[0]
+            end_page   = next(
+                (p for p in reversed(pages) if p["id"] < boundaries[0]["id"]),
+                pages[0]
+            )
 
         split_issues.append({
             "issue":             int(issue_num),

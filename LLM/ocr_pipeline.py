@@ -144,8 +144,8 @@ def get_toc_page_scan_count(split_pages, base_folder):
 
     isStrict = False 
 
-    if (count == 0): 
-        count += 1 
+    if (count < 3): 
+        count += 5 
         isStrict = True
 
     print(f"Page Count for {count} && Is Strict: {isStrict}")  

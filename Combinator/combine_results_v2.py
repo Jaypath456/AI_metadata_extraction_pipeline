@@ -239,69 +239,96 @@ def merge_pages(sources, merged_sections, unmatched_map):
 
 PAGE_NUMBER_FIELDS = ["first_page", "last_page", "first_page_native", "last_page_native"]
 
-# Combine page numbers to crossref only outputs 
 def enrich_crossref_with_pages(crossref_sections, sources):
-    """
-    Copies the four page number fields into crossref_sections directly from LLM
-    and webscraper source data, but only for fields that are missing (None or
-    absent) in CrossRef.
- 
-    Matching is done by section key — sources use the same key structure as CrossRef.
-    Donors are tried in reverse priority (LLM first, then webscraper) so that
-    webscraper wins if both have a value, consistent with SOURCE_PRIORITY.
- 
-    Args:
-        crossref_sections: dict of CrossRef sections (authoritative, used as base)
-        sources:           raw sources dict {source_name: data}
- 
-    Returns:
-        dict: a copy of crossref_sections with page fields filled in where possible
-    """
-    # reverse priority so webscraper overwrites llm if both have a value
-    donor_sources = ["llm", "webscraper"]
-    donor_lookup = {
-        source_name: sources[source_name].get("sections", {})
-        for source_name in donor_sources
-        if source_name in sources
-    }
- 
+
+    llm_sections = sources.get("llm", {}).get("sections", {})
+
+    # ── Step 1: Inject titlepage from LLM first ──
     enriched = {}
- 
+    offset = 0
+
+    for k, sec in llm_sections.items():
+        if sec.get("type") == "titlepage":
+            print(f"      ✓ Titlepage injected from LLM (key {k})")
+            titlepage = dict(sec)
+            titlepage["source"] = "llm"
+            enriched["1"] = titlepage
+            offset = 1
+            break
+
+    # ── Matching helpers ──
+    def normalize_author(name: str) -> str:
+        cleaned = name.lower().strip().replace(",", "")
+        return " ".join(sorted(cleaned.split()))
+
+    def authors_match(authors_a, authors_b, threshold=0.85):
+        if not authors_a or not authors_b:
+            return False
+        clean_a = [normalize_author(a) for a in authors_a if a]
+        clean_b = [normalize_author(b) for b in authors_b if b]
+        for a in clean_a:
+            for b in clean_b:
+                if SequenceMatcher(None, a, b).ratio() >= threshold:
+                    return True
+        return False
+
+    def find_best_donor_section(cr_section):
+        cr_title   = (cr_section.get("title") or "").lower().strip()
+        cr_authors = cr_section.get("creator") or cr_section.get("authors") or []
+
+        best_score   = 0.0
+        best_section = None
+
+        for k, donor_sec in llm_sections.items():
+            if donor_sec.get("type") == "titlepage":
+                continue  # skip titlepage — already handled
+
+            donor_title   = (donor_sec.get("title") or "").lower().strip()
+            donor_authors = donor_sec.get("authors") or []
+
+            title_score = SequenceMatcher(None, cr_title, donor_title).ratio() if (cr_title and donor_title) else 0.0
+
+            if title_score >= 0.85:
+                if title_score > best_score:
+                    best_score   = title_score
+                    best_section = donor_sec
+                continue
+
+            if cr_authors and authors_match(cr_authors, donor_authors, threshold=0.90):
+                if best_section is None:
+                    best_score   = 0.5
+                    best_section = donor_sec
+
+        return best_section
+
+    # ── Step 2: Enrich crossref sections ──
     for key, cr_section in crossref_sections.items():
-        section = dict(cr_section)  # shallow copy — don't mutate the original
+        section = dict(cr_section)
+        section["source"] = "crossref"
 
-        # Set base source
-        section["source"] = "crossref"          # ← ADD
-
-        # Ensure all page fields are int regardless of source format
         for field in PAGE_NUMBER_FIELDS:
             if section.get(field) is not None:
                 try:
                     section[field] = int(section[field])
                 except (ValueError, TypeError):
                     pass
- 
+
+        donor_sec = find_best_donor_section(cr_section)
+
         for field in PAGE_NUMBER_FIELDS:
             if section.get(field) is not None:
-                continue  # CrossRef already has a value — skip
- 
-            for source_name in donor_sources:
-                donor_section = donor_lookup.get(source_name, {}).get(key)
-                if donor_section and donor_section.get(field) is not None:
-                    value = donor_section[field]
-                    section[field] = int(value) 
-                    print(f"      ✓ Section {key}: filled {field}={donor_section[field]} (from {source_name})")
+                continue
+            if donor_sec and donor_sec.get(field) is not None:
+                section[field] = int(donor_sec[field])
+                print(f"      ✓ Section {key}: filled {field}={donor_sec[field]} (from llm)")
 
-        # Fill type from LLM only — CrossRef never returns type
-        if not section.get("type", ""):
-            llm_sections = donor_lookup.get("llm", {})
-            llm_section  = llm_sections.get(key)
-            if llm_section and llm_section.get("type", ""):
-                section["type"] = llm_section["type"]
-                print(f"      ✓ Section {key}: filled type='{llm_section['type']}' (from llm)") 
- 
-        enriched[key] = section
- 
+        if not section.get("type", "") and donor_sec and donor_sec.get("type", ""):
+            section["type"] = donor_sec["type"]
+            print(f"      ✓ Section {key}: filled type='{donor_sec['type']}' (from llm)")
+
+        # Shift key by offset to account for prepended titlepage
+        enriched[str(int(key) + offset)] = section
+
     return enriched
 
 

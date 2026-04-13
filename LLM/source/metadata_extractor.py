@@ -286,22 +286,21 @@ def _clean_editor_title(raw_title):
     prefixes = [
         "editor's note:", "editors note:", "editor note:",
         "note from the editor:", "from the editor:",
-        "letter from the editor:", "editor's letter:"
+        "letter from the editor:", "editor's letter:",
+        # ── WITHOUT colon — entire title is the prefix ──
+        "editor's note", "editors note", "editors' note",
+        "editor note", "from the editor", "letter from the editor",
+        "editor's letter", "foreword", "preface",
     ]
     
     raw_title_stripped = raw_title.strip()
-    # Normalize apostrophes and lowercase for the check
-    normalized = raw_title_stripped.lower().replace("’", "'")
+    normalized = raw_title_stripped.lower().replace("\u2019", "'").replace("'", "'")
 
     matched_prefix_str = ""
     prefix_length = 0
 
     for p in prefixes:
-        # Check if the start of our title looks like the prefix (Fuzzy)
-        # We take a slice of the title equal to the length of the prefix
         title_slice = normalized[:len(p)]
-        
-        # If the slice is a 90%+ match to the prefix
         if fuzz.ratio(title_slice, p) >= 90:
             matched_prefix_str = p
             prefix_length = len(p)
@@ -309,13 +308,14 @@ def _clean_editor_title(raw_title):
 
     if matched_prefix_str:
         remainder = raw_title_stripped[prefix_length:].strip()
-        # Clean up any leftover punctuation from the start of remainder (like : or -)
         remainder = re.sub(r'^[:\s\-]+', '', remainder)
-        
+        formatted_prefix = string.capwords(matched_prefix_str.replace(":", ""))
+
         if remainder:
-            # Format the prefix for returning (e.g., "Editor's Note")
-            formatted_prefix = string.capwords(matched_prefix_str.replace(":", ""))
             return remainder, formatted_prefix
+        else:
+            # Entire title was the prefix — return empty title, prefix as description
+            return "", formatted_prefix
 
     return raw_title_stripped, ""
 
@@ -376,7 +376,7 @@ def find_editor_page(metadata_filepath, ocr_filepath, start_page=1, MAX_PAGES=10
         if result.get("isEditorPage"):
             editor_title = result.get("title") or "Editor's Note"
 
-            print(f"Before Clean Editor: {editor_title}") 
+            print(f"Before Clean Editor: {editor_title} --- raw: {raw}") 
 
             title, matched_prefix = _clean_editor_title(editor_title)
 
