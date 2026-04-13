@@ -86,12 +86,12 @@ def SplitIssueCount(issue_list: list, base_folder: str) -> list:
 
     data = _load_structure(base_folder)
     if not data:
-        return []
+        return [], False
 
     pages = data.get("pages", [])
     if not pages:
         print("  No pages found in structure.yml")
-        return []
+        return [], False
 
     total_issues = len(issue_list)
     last_page = pages[-1]
@@ -122,11 +122,14 @@ def SplitIssueCount(issue_list: list, base_folder: str) -> list:
             "start_page_native": str(start_page.get("native", "")),
             "end_page":          last_page["id"],
             "end_page_native":   str(last_page.get("native", "")),
-        }]
+        }], False
+    
+    isDuplicate = False
 
     # ── Multiple issues ──
     if len(boundaries) != total_issues:
         print(f"  ⚠ Expected {total_issues} boundaries but found {len(boundaries)}")
+        isDuplicate = True
 
     split_issues = []
 
@@ -154,4 +157,4 @@ def SplitIssueCount(issue_list: list, base_folder: str) -> list:
     for s in split_issues:
         print(f"    Issue {s['issue']}: pages {s['start_page']} ({s['start_page_native']}) → {s['end_page']} ({s['end_page_native']})")
 
-    return split_issues
+    return split_issues, isDuplicate

@@ -33,6 +33,8 @@ Before running the project, you must set up your local API keys and model config
 API_KEY=your_api_key_here
 BASE_URL=your_base_url_here
 MODEL_NAME=qwen3.5:9b
+BASE_URL_OCR=your_ocr_base_url_here
+MODEL_NAME_OCR=None
 ```
 
 ## Input Data

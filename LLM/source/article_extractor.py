@@ -546,9 +546,13 @@ def extract_toc_articles_entries_sequence(ocr_filepath, toc_page_numbers, folder
         img_path = entries[idx].get("filePath")
 
         if not ocr_text.strip():
-            print(f"  NO No OCR text for page {page_num}")
-            continue
+            print(f"  No OCR text for page {page_num}. Running OCR...")
+            ocr_text = extract_text(img_path, preprocess=True) if img_path else ""
 
+            if not ocr_text.strip():
+                print(f"  OCR returned empty for page {page_num}. Skipping.")
+                continue
+            
         # print(f"\n  Extracting articles from TOC page {page_num}...")
         # articles, raw = get_toc_articles(ocr_text, image_path=img_path if img_path else None)
 

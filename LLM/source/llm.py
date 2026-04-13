@@ -38,8 +38,15 @@ client = OpenAI(
     base_url=base_url
 )
 
+llm_in_tokens = 0
+llm_out_tokens = 0
+llm_calls = 0
+llm_calls_fails = 0
 
 def _call_llm(system_prompt, user_content, image_path=None):
+
+    global llm_in_tokens, llm_out_tokens, llm_calls, llm_calls_fails
+
     """
     Internal helper to call the LLM and return the raw response string.
     Optionally accepts an image_path to include as vision input.
@@ -91,6 +98,13 @@ def _call_llm(system_prompt, user_content, image_path=None):
         raw = response.choices[0].message.content.strip() 
         # raw = response.message.content.strip() 
 
+        # Extract the token usage
+        llm_in_tokens += response.usage.prompt_tokens
+        llm_out_tokens += response.usage.completion_tokens
+        llm_calls += 1
+
+        # print(f"LLM In Token: {llm_in_tokens} --- Out Token: {llm_out_tokens}") 
+
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
             raw = raw.rsplit("```", 1)[0]
@@ -105,6 +119,7 @@ def _call_llm(system_prompt, user_content, image_path=None):
             journal=_current_journal,
             details=str(e)
         )
+        llm_calls_fails += 1
         print(f"    LLM error: {e}")
         return ""
 
@@ -303,6 +318,7 @@ def is_editor_page(ocr_text, image_path=None):
         "An editor's page includes:\n"
         "  - Letter from the Editor\n"
         "  - Editor's Note\n"
+        "  - Editors Note\n"
         "  - From the Editor\n"
         "  - Foreword by editor\n"
         "  - Editor's Letter\n"
@@ -485,26 +501,6 @@ def extract_metadata_fields(ocr_text, pending_fields, image_path=None):
 
 def extract_toc_page(ocr_text, image_path=None):  
 
-    # system_prompt = (
-    #     f"You are part of a development pipeline." 
-    #     f"Returning anything other than 'YES [[Total_Score] = [Score A] + [Score B] + [Score C] + [Score D] + [Score E]]' or 'NO [[Total_Score] = [Score A] + [Score B] + [Score C] + [Score D] + [Score E] = [TOTAL]]' will crash the pipeline.\n\n"
-    #     f"TASK: Look at the text below and determine if it is a Table of Contents page from a journal.\n\n"
-    #     f"CRITERIA & SCORING: A page is a Table of Contents if it contains ALL of the following: Every criterion can only contribute to the points once:\n" 
-    #     f"  - [A][40 Points] IMPORTANT: Page numbers associated with those articles or sections. \n"
-    #     f"  - [B][25 Points] Article or section titles \n" 
-    #     f"  - [C][15 Points] Author names \n"
-    #     f"  - [D][10 Points] In some cases there could be additional information like abstracts or keywords. \n" 
-    #     f"  - [E][10 Points] The text is organized in a way that indicates it is a listing of contents. \n\n" 
-    #     f"VALID PAGE NUMBERS [A] MUST MEET ALL 4 CONDITIONS:\n"
-    #     f"  1. POSITION: At the END of the exact SAME LINE as a title.\n"
-    #     f"  2. FORMAT: A number, range, or prefix (e.g., '42', '42-45', 'p.42').\n"
-    #     f"  3. SEQUENCE: Must repeat across MULTIPLE lines in STRICTLY ASCENDING ORDER (use range starts; allow 1 OCR error).\n"
-    #     f"  4. EXCLUSIONS: Ignore headers, footers, volume numbers, and the document's own page number.\n\n"
-    #     f"DECISION RULE: Total_Score >= 70 return 'YES [[Total_Score] = [Score A] + [Score B] + [Score C] + [Score D] + [Score E]]' or else 'NO [[Total_Score] = [Score A] + [Score B] + [Score C] + [Score D] + [Score E] = [TOTAL]]'\n"
-    #     f"DECISION RULE: Total_Score >= 70 return 'YES' or else 'NO'\n"  
-    #     # f"PAGE TEXT:\n{ocr_text}" 
-    # )
-
     system_prompt = (
         "You are part of a development pipeline. "
         "Returning anything other than YES or NO will crash the pipeline.\n\n"
@@ -568,6 +564,125 @@ def extract_toc_page_strict(ocr_text, image_path=None):
 
     return raw
 
+def extract_toc_page_with_issue(ocr_text, image_path=None):
+
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        "TASK: Determine if this page is a Table of Contents (TOC) and which issue it belongs to.\n\n"
+        "A TOC page has:\n"
+        "  - Multiple article or section titles listed one after another\n"
+        "  - Page numbers at the end of each line in ascending order\n\n"
+        "For the issue number:\n"
+        "  - Look for 'Issue X', 'No. X', 'Number X' or similar in the header/footer or TOC heading\n"
+        "  - If no issue number is visible, return null\n\n"
+        "RULES:\n"
+        "  - Return ONLY a JSON object with keys: toc, issue\n"
+        "  - toc: true or false\n"
+        "  - issue: the issue number as an integer, or null if not found\n"
+        "  - Do NOT wrap in markdown code fences or add any explanation\n"
+        "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT:\n"
+        '{"toc": true, "issue": 1}\n'
+        '{"toc": false, "issue": null}\n'
+        '{"toc": true, "issue": null}\n'
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        image_path=image_path
+    )
+
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError:
+        result = {"toc": False, "issue": None}
+
+    return result, raw
+
+
+def extract_toc_page_with_issue_strict(ocr_text, image_path=None):
+
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        "TASK: Determine if this page is a Table of Contents (TOC) and which issue it belongs to. "
+        "This is a strict check — the page must contain journal information like Title, Volume, Issue, Publication Date.\n\n"
+        "A TOC page MUST have:\n"
+        "  - Journal information like Title, Volume, Issue, Publication Date\n"
+        "  - Multiple article or section titles listed one after another\n"
+        "  - Page numbers at the end of each line in ascending order\n\n"
+        "For the issue number:\n"
+        "  - Look for 'Issue X', 'No. X', 'Number X' or similar in the header/footer or TOC heading\n"
+        "  - If no issue number is visible, return null\n\n"
+        "RULES:\n"
+        "  - Return ONLY a JSON object with keys: toc, issue\n"
+        "  - toc: true or false\n"
+        "  - issue: the issue number as an integer, or null if not found\n"
+        "  - Do NOT wrap in markdown code fences or add any explanation\n"
+        "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT:\n"
+        '{"toc": true, "issue": 1}\n'
+        '{"toc": false, "issue": null}\n'
+        '{"toc": true, "issue": null}\n'
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        image_path=image_path
+    )
+
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError:
+        result = {"toc": False, "issue": None}
+
+    return result, raw
+
+
+def extract_page_issue_number(ocr_text, image_path=None):
+    """
+    Ask LLM which issue number this page belongs to.
+    Returns (dict, str): ({"issue": int|null}, raw)
+    """
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        "TASK: Which issue number does this journal page belong to?\n\n"
+        "Look for clues like:\n"
+        "  - Header/footer saying 'Volume X, Issue Y' or 'No. Y'\n"
+        "  - Cover page or title page showing issue information\n"
+        "  - TOC page listing issue number\n\n"
+        "RULES:\n"
+        "  - Return ONLY a JSON object with key: issue\n"
+        "  - issue: the issue number as an integer, or null if cannot determine\n"
+        "  - Do NOT wrap in markdown code fences or add any explanation\n"
+        "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT:\n"
+        '{"issue": 1}\n'
+        '{"issue": 2}\n'
+        '{"issue": null}\n'
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH to make your decision.\n\nPAGE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        image_path=image_path
+    )
+
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError:
+        result = {"issue": None}
+
+    return result, raw
+
+
 def get_article_page_numbers(ocr_text, image_path=None):  
     system_prompt = (
         "You are part of a development pipeline. "
@@ -594,6 +709,7 @@ def get_article_page_numbers(ocr_text, image_path=None):
 
     return raw
 
+
 def get_page_number(ocr_text, image_path=None):  
     system_prompt = (
         "You are part of a development pipeline. "
@@ -616,6 +732,7 @@ def get_page_number(ocr_text, image_path=None):
 
     return raw
 
+
 def test_ollama(): 
     response = chat(
         model=model_name,
@@ -628,6 +745,7 @@ def test_ollama():
     )
 
     return response.message.content 
+
 
 if __name__ == "__main__":
     ollama_response = test_ollama() 

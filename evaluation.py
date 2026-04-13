@@ -136,7 +136,7 @@ def save_json(folder_name: str, datetime_str: str, eval_dir: Path,
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(combined_json, f, indent=4, ensure_ascii=False)
 
-    return json_path
+    return json_path, combined_json
 
 
 def save_report(folder_name: str, datetime_str: str, eval_dir: Path,
@@ -186,7 +186,7 @@ def evaluationScore(file: str) -> None:
     eval_dir     = Path(__file__).resolve().parent / "Evaluation" / folder_name
     eval_dir.mkdir(parents=True, exist_ok=True)
 
-    json_path = save_json(
+    json_path, combined_json = save_json(
         folder_name, datetime_str, eval_dir,
         overall_score, result_general, result_general_json,
         score_result, comparison_json,
@@ -203,6 +203,8 @@ def evaluationScore(file: str) -> None:
     print(f"  JSON saved to:   {json_path}")
     print(f"  Report saved to: {txt_path}")
     print("══════════════════════════════════════════════════════\n")
+
+    return combined_json
 
 
 if __name__ == "__main__":

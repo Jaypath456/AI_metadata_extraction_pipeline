@@ -185,11 +185,30 @@ def is_scrap_ocr(text: str) -> bool:
     return scrap_lines >= 1  
 
 
+# 1. Add one more os.path.dirname() to reach the root 'INTEGRATED-HEIN' directory
+_keys_path = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 
+    "api_keys.local"
+)
 
-from .llm import model_name, api_key, base_url
+# Load API keys from local file
+if os.path.exists(_keys_path):
+    with open(_keys_path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ[key.strip()] = value.strip()
 
-# OCR_MODEL = "deepseek-ocr"
-# OCR_MODEL = "qwen3-vl:8b" 
+
+model_name = os.getenv("MODEL_NAME_OCR")
+api_key = os.getenv("API_KEY")
+base_url = os.getenv("BASE_URL_OCR")
+ 
+ocr_in_tokens = 0
+ocr_out_tokens = 0
+ocr_calls = 0
+ocr_calls_fails = 0
 
 from openai import OpenAI
 
@@ -211,21 +230,23 @@ def extract_text(image_input, preprocess=False) -> str:
     preprocess parameter kept for backward compatibility but unused.
     """
 
-    # Tesseract check for empty page 
-    ocr_output = extract_text_tesseract(image_input, preprocess=preprocess)
-    
-    if not ocr_output.strip():
-        print("    Tesseract OCR returned empty text, falling back.") 
-        return ocr_output 
-    
-    
-    scrap = is_scrap_ocr(ocr_output)
-    print(f"    Scrap detection: {scrap}")  
+    global ocr_in_tokens, ocr_out_tokens, ocr_calls, ocr_calls_fails
 
-    if scrap: 
-        print("    Tesseract OCR output looks like scrap, falling back to vision LLM.")  
-    else: 
-        return ocr_output 
+    # Tesseract check for empty page 
+    # ocr_output = extract_text_tesseract(image_input, preprocess=preprocess)
+    
+    # if not ocr_output.strip():
+    #     print("    Tesseract OCR returned empty text, falling back.") 
+    #     return ocr_output 
+    
+    
+    # scrap = is_scrap_ocr(ocr_output)
+    # print(f"    Scrap detection: {scrap}")  
+
+    # if scrap: 
+    #     print("    Tesseract OCR output looks like scrap, falling back to vision LLM.")  
+    # else: 
+    #     return ocr_output 
     
     # print(ocr_output) 
     # if not ocr_output.strip():
@@ -277,11 +298,22 @@ def extract_text(image_input, preprocess=False) -> str:
                     # "images":  [image_path]  
                 }
             ],
-            options={"temperature": 0},     # Works with Ollama 
+            # options={"temperature": 0},     # Works with Ollama 
             # temperature=0,                  # Works with API 
             # timeout=60       # Only works with API (not Ollama) # Set a timeout for the OCR operation 
-            keep_alive="1m"    # Only works with Ollama (not API) # Keep the container alive for 1 min to speed up subsequent OCR calls on the same journal 
+            max_tokens=4096                 #  Works with API 
+
+            # keep_alive="1m"    # Only works with Ollama (not API) # Keep the container alive for 1 min to speed up subsequent OCR calls on the same journal 
         )
+
+        # Extract the token usage
+        ocr_in_tokens += response.usage.prompt_tokens
+        ocr_out_tokens += response.usage.completion_tokens
+        ocr_calls += 1
+
+        # print(f"OCR In Token: {ocr_in_tokens} --- Out Token: {ocr_out_tokens}") 
+
+
         return response.choices[0].message.content.strip() 
         # return response.message.content.strip() 
     
@@ -289,6 +321,7 @@ def extract_text(image_input, preprocess=False) -> str:
         log_error("OCR", "OCR failed", image=str(image_input), journal=_current_journal, details=str(e))
         print(f"    OCR error: {e}") 
         # return ocr_output 
+        ocr_calls_fails += 1 
         return extract_text_tesseract(image_input, preprocess=preprocess)
 
 

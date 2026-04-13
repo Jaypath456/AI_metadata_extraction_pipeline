@@ -207,6 +207,10 @@ def fill_empty_fields(base_section, new_section, source_name):
     if not base_section.get("last_page_native") and new_section.get("last_page_native"):
         base_section["last_page_native"] = new_section["last_page_native"]
 
+    existing_sources = base_section.get("source", "")
+    if source_name not in existing_sources:
+        base_section["source"] = f"{existing_sources}+{source_name}" if existing_sources else source_name
+
     # For authors, take longest list
     base_authors = base_section.get("authors", []) or []
     new_authors = new_section.get("authors", []) or []
@@ -316,72 +320,6 @@ def deduplicate_unmatched(sections, threshold=0.85):
     return unique
 
 
-# def merge_sections(sources):
-#     crossref_sections = sources.get("crossref", {}).get("sections", {})
-#     webscraper_sections = sources.get("webscraper", {}).get("sections", {})
-#     llm_sections = sources.get("llm", {}).get("sections", {})
-
-#     print(f"    crossref: {len(crossref_sections)} sections")
-#     print(f"    webscraper: {len(webscraper_sections)} sections")
-#     print(f"    llm: {len(llm_sections)} sections")
-
-#     # Step 1: Start with crossref as base
-#     merged = {}
-#     for key, section in crossref_sections.items():
-#         refined = dict(section)
-#         if refined.get("title"):
-#             refined["title"] = refine_text(refined["title"])
-#         if refined.get("authors"):
-#             refined["authors"] = [refine_text(a) for a in refined["authors"] if a]
-#         merged[key] = refined
-
-#     # Step 2: Match webscraper by DOI
-#     print(f"\n    Matching webscraper by DOI...")
-#     unmatched_webscraper = match_and_merge(merged, webscraper_sections, "webscraper")
-#     print(f"    Unmatched webscraper after DOI: {len(unmatched_webscraper)}")
-
-#     # Step 3: Match webscraper leftovers by title
-#     if unmatched_webscraper:
-#         print(f"\n    Matching webscraper by title...")
-#         unmatched_webscraper = match_unmatched_by_title(merged, unmatched_webscraper, "webscraper")
-#         print(f"    Unmatched webscraper after title: {len(unmatched_webscraper)}")
-
-#     # Step 4: Match llm by DOI
-#     print(f"\n    Matching llm by DOI...")
-#     unmatched_llm = match_and_merge(merged, llm_sections, "llm")
-#     print(f"    Unmatched llm after DOI: {len(unmatched_llm)}")
-
-#     # Step 5: Match llm leftovers by title
-#     if unmatched_llm:
-#         print(f"\n    Matching llm by title...")
-#         unmatched_llm = match_unmatched_by_title(merged, unmatched_llm, "llm")
-#         print(f"    Unmatched llm after title: {len(unmatched_llm)}")
-
-#     # Step 6: Deduplicate, add unmatched, and track their origin
-#     unmatched_all = deduplicate_unmatched(unmatched_webscraper + unmatched_llm)
-
-#     unmatched_map = {}
-#     next_key = len(merged) + 1
-
-#     for section in unmatched_all:
-#         title = (section.get("title") or "").strip()
-#         if title:
-#             original_key = _find_original_key(webscraper_sections, section)
-#             source = "webscraper"
-#             if not original_key:
-#                 original_key = _find_original_key(llm_sections, section)
-#                 source = "llm"
-
-#             merged[str(next_key)] = section
-#             unmatched_map[str(next_key)] = (source, original_key)
-#             print(f"      + New section: \"{title[:50]}...\" ({source})")
-#             next_key += 1
-
-#     print(f"\n    Final merged sections: {len(merged)}")
-
-#     return merged, unmatched_map
-
-
 def merge_sections(sources):
     crossref_sections = sources.get("crossref", {}).get("sections", {})
     webscraper_sections = sources.get("webscraper", {}).get("sections", {})
@@ -411,6 +349,7 @@ def merge_sections(sources):
             refined["title"] = refine_text(refined["title"])
         if refined.get("authors"):
             refined["authors"] = [refine_text(a) for a in refined["authors"] if a]
+        refined["source"] = base_source
         merged[key] = refined
 
     # Step 2: Match webscraper by DOI (skip if webscraper was used as base)
@@ -452,6 +391,7 @@ def merge_sections(sources):
                 original_key = _find_original_key(llm_sections, section)
                 source = "llm"
 
+            section["source"] = source
             merged[str(next_key)] = section
             unmatched_map[str(next_key)] = (source, original_key)
             print(f"      + New section: \"{title[:50]}...\" ({source})")

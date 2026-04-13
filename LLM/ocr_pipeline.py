@@ -14,24 +14,28 @@ if __name__ == "__main__":
     from source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
     from source.metadata_extractor import extract_metadata, find_title_page, find_editor_page
     from source.scan_articles import scan_articles
-    from source.toc_checker import check_toc
-    from source.llm import model_name, is_title_page
+    from source.toc_checker import check_toc, check_toc_split_pages
+    from source.llm import model_name, is_title_page, extract_page_issue_number
     from source.toc_extractor import get_toc_pages, extract_toc_articles
-    from source.ocr import save_logs, set_journal
+    from source.ocr import save_logs, set_journal, extract_text
     from source.split_issue_pages import SplitIssueCount
     from source.metadata_extractor import load_json, save_json
+    from source import llm
+    from source import ocr
 else:
     from .source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
     from .source.find_page_offset import get_page_offset_from_split
     from .source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
     from .source.metadata_extractor import extract_metadata, find_title_page, find_editor_page
     from .source.scan_articles import scan_articles
-    from .source.toc_checker import check_toc
-    from .source.llm import model_name, is_title_page
+    from .source.toc_checker import check_toc, check_toc_split_pages
+    from .source.llm import model_name, is_title_page, extract_page_issue_number
     from .source.toc_extractor import get_toc_pages, extract_toc_articles
-    from .source.ocr import save_logs, set_journal
+    from .source.ocr import save_logs, set_journal, extract_text
     from .source.split_issue_pages import SplitIssueCount
     from .source.metadata_extractor import load_json, save_json
+    from .source import llm
+    from .source import ocr
     
 
 
@@ -213,7 +217,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
         # articles = extract_toc_articles_entries(ocr_filepath, toc_pages, base_folder)    
         articles = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages, base_folder) 
         print("Extracted Articles from TOC:")
-        print(json.dumps(articles, indent=4))  
+        # print(json.dumps(articles, indent=4))  
 
         if articles:
             # metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key)
@@ -222,7 +226,6 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     
     if not isCalculated:
         print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
-        print("Not Implemented yet sequential scan ")
         scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)  
 
 
@@ -234,26 +237,343 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     return metadata  
 
 
+def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
+                             metadata_filepath, ocr_filepath,
+                             isScanPages=True, prev_date=None):
+    """
+    Process a single issue when we already know its TOC page(s).
+    
+    isScanPages=True  → full scan (metadata, title page, editor page)
+    isScanPages=False → skip heavy scans, reuse prev_date, just extract articles
+    """
+    issue_num    = split_pages["issue"]
+    start_page   = split_pages["start_page"]
+    end_page     = split_pages["end_page"]
+    journal_name = os.path.basename(base_folder)
+    set_journal(journal_name)
+
+    page_offset = split_pages.get("page_offset")
+    if page_offset is None:
+        page_offset = get_page_offset_from_split(split_pages)
+    print(f"  Page offset: {page_offset}")
+
+    issue_key    = str(issue_num)
+    editor_section = None
+
+    if isScanPages:
+        # ── Full scan: metadata, title page, editor page ──
+        MAX_META_PAGES = max(page_offset, 1) 
+        metadata = extract_metadata(ocr_filepath, metadata_filepath, MAX_META_PAGES, volume, issue_num, start_page)
+
+        if str(issue_num) == '1':
+            title    = metadata.get("title", "")
+            metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num)
+
+        metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, start_page, MAX_META_PAGES)
+    else:
+        # ── Skip heavy scans — load existing metadata and reuse date ──
+        print(f"  Skipping metadata/editor scan for Issue {issue_num} (isScanPages=False)")
+        metadata = load_json(metadata_filepath)
+
+        if metadata:
+            # Add issue number to the issue list if not already there
+            if "issue" not in metadata:
+                metadata["issue"] = []
+            if issue_key not in metadata["issue"]:
+                metadata["issue"].append(issue_key)
+
+            # Set date for this issue
+            if "issue_date" not in metadata:
+                metadata["issue_date"] = {}
+            if prev_date:
+                metadata["issue_date"][issue_key] = prev_date
+                print(f"  Using date from previous issue: {prev_date}")
+
+            # Save immediately
+            with open(metadata_filepath, "w", encoding="utf-8") as f:
+                json.dump(metadata, f, indent=4, ensure_ascii=False)
+
+    # Store TOC pages in metadata
+    if "TOC" not in metadata:
+        metadata["TOC"] = {}
+    metadata["TOC"][issue_key] = has_toc(toc_pages)
+
+    with open(metadata_filepath, "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=4, ensure_ascii=False)
+
+    isCalculated = False
+
+    print(f"  TOC found on page(s): {toc_pages}")
+    articles = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages, base_folder)
+    print("  Extracted Articles from TOC:")
+    # print(json.dumps(articles, indent=4))
+
+    if articles:
+        metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section)
+        isCalculated = True
+
+    if not isCalculated:
+        print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
+        scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
+
+    print(f"\nExtracted Metadata for {journal_name}\n")
+    return metadata
+
+def _build_splits_from_toc(toc_results, issue_list, split_pages):
+    issue_toc_starts = []
+    for iss in issue_list:
+        pages = toc_results.get(str(iss), [])
+        if pages:
+            issue_toc_starts.append((str(iss), min(pages)))
+
+    issue_toc_starts.sort(key=lambda x: x[1])
+
+    new_splits = []
+    for idx, (iss_key, toc_start) in enumerate(issue_toc_starts):
+        start = split_pages["start_page"] if idx == 0 else toc_start
+
+        if idx + 1 < len(issue_toc_starts):
+            # End = one page before next issue's TOC start
+            end = issue_toc_starts[idx + 1][1] - 1
+        else:
+            end = split_pages["end_page"]
+
+        new_splits.append({
+            "issue":             iss_key,
+            "start_page":        start,
+            "start_page_native": str(start) if idx > 0 else split_pages["start_page_native"],
+            "end_page":          split_pages["end_page"],          # ← always full doc end
+            "end_page_native":   split_pages["end_page_native"],   # ← always full doc end
+            "page_offset":       split_pages.get("page_offset", 0),
+        })
+
+    print(f"\n  Inferred splits from TOC positions:")
+    for s in new_splits:
+        print(f"    Issue {s['issue']}: pages {s['start_page']} → {s['end_page']}")
+
+    return new_splits
+
+
+def ocr_pipeline_articles_metadata_no_split(base_folder, split_pages, issue, volume, metadata_filepath, ocr_filepath):
+
+    print(f"OCR pipeline Articles Metadata NO SPLIT --- Received base_folder: {base_folder}")
+
+    journal_name = os.path.basename(base_folder)
+    set_journal(journal_name)
+
+    page_offset = get_page_offset_from_split(split_pages)
+    print(f"\nEstimated page offset: {page_offset}")
+    split_pages["page_offset"] = page_offset
+
+    toc_page_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
+
+    toc_results = {}
+
+    if toc_page_scan_count != 0:
+        print(f"\nTOC page scan count: {toc_page_scan_count}")
+        toc_results = check_toc_split_pages(ocr_filepath, issue, base_folder, split_pages, toc_page_scan_count, isStrict)
+        print(json.dumps(toc_results, indent=4))
+
+    missing_issues = [iss for iss, pages in toc_results.items() if not pages]
+    all_toc_found  = len(missing_issues) == 0 and len(toc_results) > 0
+
+    # ── Case 1: TOC found for ALL issues ──
+    # Infer boundary from TOC page positions — no binary search needed
+    if all_toc_found:
+        print(f"   TOC found for all issues — inferring boundary from TOC pages")
+        new_split_Pages = _build_splits_from_toc(toc_results, issue, split_pages)
+
+    # ── Case 2: Some issues missing TOC — use binary search ──
+    else:
+        if missing_issues:
+            print(f"   No TOC found for issues: {missing_issues}")
+        new_split_Pages = _fallback_find_boundary_and_process(base_folder, split_pages, issue, volume, metadata_filepath, ocr_filepath)
+
+    if not new_split_Pages:
+        print("  ✗ Could not determine splits — aborting")
+        return None
+
+    # ── Process each issue ──
+    metadata     = None
+    prev_date    = None
+
+    for sp in new_split_Pages:
+        iss_key             = str(sp["issue"])
+        toc_pages_for_issue = toc_results.get(iss_key, [])
+        is_first_issue      = (iss_key == str(issue[0]))
+
+        if toc_pages_for_issue:
+            print(f"\n  ✓ Processing Issue {iss_key} with TOC pages: {toc_pages_for_issue}")
+            # isScanPages=True for first issue (need metadata/editor scan)
+            # isScanPages=False for subsequent issues (reuse date, skip heavy scans)
+            isScanPages = is_first_issue
+            metadata = _process_issue_with_toc(
+                base_folder, sp, toc_pages_for_issue, volume,
+                metadata_filepath, ocr_filepath,
+                isScanPages=isScanPages,
+                prev_date=prev_date
+            )
+        else:
+            print(f"\n  ⚠ No TOC for Issue {iss_key} — using ocr_pipeline_articles_metadata")
+            metadata = ocr_pipeline_articles_metadata(base_folder, sp, volume, metadata_filepath, ocr_filepath)
+
+        # Carry date forward to next issue
+        if metadata:
+            issue_date_map = metadata.get("issue_date", {})
+            date_val = issue_date_map.get(iss_key) or metadata.get("date")
+            if date_val:
+                prev_date = date_val
+
+        update_title_from_structure(base_folder, metadata_filepath)
+
+    print(f"\nExtracted Metadata for {journal_name}\n")
+    return metadata
+
+
+def find_issue_boundary(ocr_filepath, split_Pages, total_pages):
+    """
+    Binary search to find the exact page where Issue 2 starts.
+    
+    Returns: page_id of first page of Issue 2, or None if not found.
+    """
+
+    ocr_data = load_json(ocr_filepath)
+    entries  = ocr_data.get("entries", [])
+
+    def get_issue_for_page(page_id):
+        """Check a page and a few neighbors to find an issue number."""
+        # Try the page itself, then +1, -1, +2, -2
+        candidates = [page_id, page_id+1, page_id-1, page_id+2, page_id-2]
+        for pid in candidates:
+            idx = pid - 1
+            if idx < 0 or idx >= len(entries):
+                continue
+            entry     = entries[idx]
+            ocr_text  = entry.get("ocrText", "")
+            file_path = entry.get("filePath", "")
+
+            if not ocr_text:
+                ocr_text = extract_text(file_path, preprocess=True)
+                if not ocr_text.strip():
+                    continue
+
+            print(f"  [boundary search] Checking page {pid}...")
+            result, raw = extract_page_issue_number(ocr_text, image_path=file_path)
+            issue = result.get("issue")
+            print(f"  [boundary search] Page {pid} → Issue {issue}  (raw: {raw})")
+
+            if issue is not None:
+                return issue
+
+        return None
+
+    lo = 1
+    hi = total_pages
+    boundary = None
+
+    # Verify Issue 1 starts at page 1 and Issue 2 exists somewhere
+    issue_at_lo = get_issue_for_page(lo)
+    issue_at_hi = get_issue_for_page(hi)
+
+    if issue_at_lo == issue_at_hi:
+        print(f"  ⚠ Both ends return same issue ({issue_at_lo}) — cannot find boundary")
+        return None
+
+    print(f"  Binary search: page {lo}=Issue{issue_at_lo}, page {hi}=Issue{issue_at_hi}")
+
+    # Instead of comparing to issue_at_lo, hardcode: anything != 1 means we're past the boundary
+    issue_at_lo = 1  # assume issue 1 starts at page 1
+
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        issue_at_mid = get_issue_for_page(mid)
+
+        # Treat null as "still in issue 1 territory" — keep searching right
+        if issue_at_mid is None or issue_at_mid == 1:
+            lo = mid
+        else:
+            hi = mid
+            boundary = mid
+
+    print(f"  ✓ Issue boundary found at page {boundary}")
+    return boundary
+
+
+def _fallback_find_boundary_and_process(base_folder, split_pages, issue_list, page_offset, metadata_filepath, ocr_filepath):
+    """
+    Uses binary search to find where Issue 2 starts.
+    Returns new_split_Pages list — does NOT process them (caller decides).
+    """
+    print("\n  Finding issue boundary via binary search...")
+
+    total_pages = split_pages["end_page"]
+    boundary    = find_issue_boundary(ocr_filepath, split_pages, total_pages)
+
+    if boundary is None:
+        print("  ✗ Could not find issue boundary")
+        # Return the full range as a single split
+        return [split_pages]
+
+    # Build per-issue splits
+    new_split_Pages = []
+    for idx, issue_num in enumerate(issue_list):
+        if idx == 0:
+            new_sp = {
+                "issue":             issue_num,
+                "start_page":        split_pages["start_page"],
+                "start_page_native": split_pages["start_page_native"],
+                "end_page":          boundary - 1,
+                "end_page_native":   str(boundary - 1),
+                "page_offset":       page_offset,
+            }
+        else:
+            new_sp = {
+                "issue":             issue_num,
+                "start_page":        boundary,
+                "start_page_native": str(boundary),
+                "end_page":          split_pages["end_page"],
+                "end_page_native":   split_pages["end_page_native"],
+            }
+        new_split_Pages.append(new_sp)
+
+    print(f"\n  Found boundary at page {boundary}. New splits:")
+    for s in new_split_Pages:
+        print(f"    Issue {s['issue']}: pages {s['start_page']} → {s['end_page']}")
+
+    return new_split_Pages
+
+
 def ocr_pipeline_entry_point(base_folder, Issue = [], volume=None):  
 
     start = time.time()
     journal_name = os.path.basename(base_folder) 
 
-    print(f"\nStarting OCR pipeline for: {base_folder}") 
 
-    split_Pages = SplitIssueCount(Issue, base_folder); 
+    print("Reseting tokens to 0")
+    llm.in_tokens = 0
+    llm.out_tokens = 0
+    llm.llm_calls = 0
+    llm.llm_calls_fails = 0
+
+    print(f"\nStarting OCR pipeline for: {base_folder}, with Issue: {Issue}") 
+
+    split_Pages, isDuplicate = SplitIssueCount(Issue, base_folder); 
 
     print(f"Split issues:\n{json.dumps(split_Pages, indent=2)}") 
 
     # Initialize temp files and get their paths: 
     ocr_filepath, metadata_filepath = initiate_temp_files(base_folder)
-        
-    for split_page in split_Pages:
 
-        metadata = ocr_pipeline_articles_metadata(base_folder, split_page, volume, metadata_filepath, ocr_filepath)   
 
-        # ── Update title from structure.yml after all issues processed ── 
-        update_title_from_structure(base_folder, metadata_filepath) 
+    if(isDuplicate):
+        print("Duplicate boundrioes detected")
+        metadata = ocr_pipeline_articles_metadata_no_split(base_folder, split_Pages[0], Issue, volume, metadata_filepath, ocr_filepath)
+    else:     
+        for split_page in split_Pages:
+            metadata = ocr_pipeline_articles_metadata(base_folder, split_page, volume, metadata_filepath, ocr_filepath)   
+
+    # ── Update title from structure.yml after all issues processed ── 
+    update_title_from_structure(base_folder, metadata_filepath) 
     
     elapsed = round(time.time() - start, 2) 
     hours = int(elapsed // 3600)
@@ -269,6 +589,65 @@ def ocr_pipeline_entry_point(base_folder, Issue = [], volume=None):
     journal_name = os.path.basename(base_folder)
     save_logs(log_dir, journal_name)
 
+
+    # Store Token Data
+    # print(f"\n\n\nToken Usage: {llm.llm_in_tokens  + llm.llm_out_tokens } --- In Token: {llm.llm_in_tokens } --- Out Token: {llm.llm_out_tokens} --- LLM Calls: {llm.llm_calls}\n\n\n") 
+    filepath = save_token_usage(base_folder) 
+
+    return filepath
+
+
+
+def save_token_usage(base_folder):
+    """
+    Saves LLM token usage statistics to a 'tokens' folder.
+    The filename will be the name of the base_folder (journal_name).
+    """
+    # 1. Define the tokens directory path (next to where the script is located)
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    tokens_dir = os.path.join(base_dir, "tokens")
+
+    # 2. Create the directory if it doesn't exist
+    os.makedirs(tokens_dir, exist_ok=True)
+
+    # 3. Extract the folder name to use as the file name
+    journal_name = os.path.basename(os.path.normpath(base_folder))
+    filepath = os.path.join(tokens_dir, f"{journal_name}.json")
+
+    # 4. Prepare the JSON payload
+    data = {
+        "journal": journal_name,
+        "accuracy": 0.0,
+        "accuracy_sections": 0.0,
+        "matched_sections": 0,
+        "gt_sections": 0,
+        "generated_sections": 0,
+        "execution_time": 0, 
+        "tokens_llm": {
+            "llm_in_tokens": llm.llm_in_tokens,
+            "llm_out_tokens": llm.llm_out_tokens,
+            "llm_total_tokens": llm.llm_in_tokens + llm.llm_out_tokens,
+            "llm_calls": llm.llm_calls,
+            "llm_calls_fails": llm.llm_calls_fails,
+        },
+        "tokens_ocr": {
+            "ocr_in_tokens": ocr.ocr_in_tokens,
+            "ocr_out_tokens": ocr.ocr_out_tokens,
+            "ocr_total_tokens": ocr.ocr_in_tokens + ocr.ocr_out_tokens,
+            "ocr_calls": ocr.ocr_calls,
+            "ocr_calls_fails": ocr.ocr_calls_fails,
+        }
+    }
+
+    # 5. Write the data to the file
+    try:
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4)
+        print(f"  Token usage saved to: {filepath}")
+    except Exception as e:
+        print(f"  Failed to save token usage: {e}")
+
+    return filepath
 
 
 def run_all_journals(data_folder="Input"):

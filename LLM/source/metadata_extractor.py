@@ -234,13 +234,21 @@ def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title, issue_nu
 
     entries  = ocr_data.get("entries", [])
 
+    entry    = entries[pageToFind]
     ocr_text = entries[pageToFind].get("ocrText", "") 
     img_path = entries[pageToFind].get("filePath") 
 
     print(f"\nFinding Title Page on {pageToFind + 1}") 
 
-    # print(f"OCR Text: {ocr_text}\n") 
-    # print(f"Img Path: {img_path}") 
+    if not ocr_text:
+        print(f"    No OCR text. Running OCR on {entry.get('fileName', '')}...")
+        ocr_text = extract_text(img_path, preprocess=True) if img_path else ""
+
+        if ocr_text.strip():
+            entry["ocrText"] = ocr_text
+            save_json(ocr_filepath, ocr_data)
+        else:
+            print(f"    OCR returned empty.")
 
     titlePage, raw = is_title_page(ocr_text, title, image_path=img_path if img_path else None)   
 
@@ -269,6 +277,7 @@ def find_title_page(pageToFind, metadata_filepath, ocr_filepath, title, issue_nu
         save_json(metadata_filepath, metadata)
 
         # print(f"  Title Page found at page {pageToFind + 1}")
+        # save_json(ocr_filepath, ocr_data)
 
     return metadata 
 
@@ -351,8 +360,14 @@ def find_editor_page(metadata_filepath, ocr_filepath, start_page=1, MAX_PAGES=10
         print(f"--- Page {page_num} ({file_name}) ---")
 
         if not ocr_text:
-            print(f"    No OCR text. Skipping.")
-            continue
+            print(f"    No OCR text. Running OCR on {file_name}...")
+            ocr_text = extract_text(img_path, preprocess=True) if img_path else ""
+
+            if not ocr_text.strip():
+                print(f"    OCR returned empty. Skipping.")
+                continue
+
+            entry["ocrText"] = ocr_text
 
         result, raw = is_editor_page(ocr_text, image_path=img_path if img_path else None)
 
@@ -396,6 +411,8 @@ def find_editor_page(metadata_filepath, ocr_filepath, start_page=1, MAX_PAGES=10
         print(f"\n  No editor page found in first {MAX_PAGES} pages.")
 
     print(f"{'='*60}\n")
+
+    save_json(ocr_filepath, ocr_data)  
 
     return metadata, editor_title, editor_section_data
 

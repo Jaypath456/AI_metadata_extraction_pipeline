@@ -257,11 +257,11 @@ def get_db_connection():
 
 
 def load_candidates_from_postgres(name, connection, table_name=DEFAULT_DB_TABLE, column_name=DEFAULT_DB_COLUMN):
-    print("SEARCHING", name)
+    # print("SEARCHING", name)
     tokens = normalize_name(name)
-    print("After normalization", tokens)
+    # print("After normalization", tokens)
     first_name, last_name = extract_first_last(tokens)
-    print("first and last names", first_name, last_name)
+    # print("first and last names", first_name, last_name)
     if not last_name:
         return []
 
@@ -281,8 +281,8 @@ def load_candidates_from_postgres(name, connection, table_name=DEFAULT_DB_TABLE,
     """
     params = [*like_patterns, CANDIDATE_LIMIT]
 
-    print("query", test_sql)
-    print(params)
+    # print("query", test_sql)
+    # print(params)
 
     exact_sql = f"""
         SELECT DISTINCT {column_name}
@@ -318,22 +318,22 @@ def load_candidates_from_postgres(name, connection, table_name=DEFAULT_DB_TABLE,
 
         first_pattern = f"%{first_name}%" if first_name else "%"
         last_pattern = f"%{last_name}%"
-        print("firstname pattern", first_pattern)
-        print("lastname pattern", last_pattern)
+        # print("firstname pattern", first_pattern)
+        # print("lastname pattern", last_pattern)
 
-        print("excuting query for ", last_pattern, first_pattern, CANDIDATE_LIMIT)
+        # print("excuting query for ", last_pattern, first_pattern, CANDIDATE_LIMIT)
         # cursor.execute(narrowed_sql, (last_pattern, first_pattern, CANDIDATE_LIMIT))
         cursor.execute(test_sql, params)
 
         narrowed_matches = [row[0] for row in cursor.fetchall() if row and row[0]]
         if narrowed_matches:
-            print(f"    Candidate source: narrowed DB query ({len(narrowed_matches)})")
-            print(narrowed_matches)
+            # print(f"    Candidate source: narrowed DB query ({len(narrowed_matches)})")
+            # print(narrowed_matches)
             return narrowed_matches
 
         cursor.execute(last_only_sql, (last_pattern, CANDIDATE_LIMIT))
         last_only_matches = [row[0] for row in cursor.fetchall() if row and row[0]]
-        print(f"    Candidate source: surname-only DB query ({len(last_only_matches)})")
+        # print(f"    Candidate source: surname-only DB query ({len(last_only_matches)})")
         return last_only_matches
 
 
@@ -367,7 +367,7 @@ def normalize_authors_in_sections(data, candidates=None, db_connection=None, tab
             print(f"Section {section_key}: no author list found, skipping")
             continue
 
-        print(f"\nSection {section_key}: processing {len(authors)} author(s)")
+        # print(f"\nSection {section_key}: processing {len(authors)} author(s)")
         updated_authors = []
 
         for author in authors:
@@ -389,42 +389,42 @@ def normalize_authors_in_sections(data, candidates=None, db_connection=None, tab
                 candidates_for_author = candidates or []
 
             if not candidates_for_author:
-                print(f"  - Input author: {author}")
-                print("    Candidate source: none found")
-                print("    Action     : KEPT original")
+                # print(f"  - Input author: {author}")
+                # print("    Candidate source: none found")
+                # print("    Action     : KEPT original")
                 updated_authors.append(author)
                 continue
 
             best_match, details = find_best_match(author, candidates_for_author)
-            print(f"  - Input author: {author}")
-            print(f"    Best match : {best_match}")
-            print(f"    Score      : {details['score']}")
-            print(f"    Base/First/Last : {details['base_score']} / {details['first_score']} / {details['last_score']}")
+            # print(f"  - Input author: {author}")
+            # print(f"    Best match : {best_match}")
+            # print(f"    Score      : {details['score']}")
+            # print(f"    Base/First/Last : {details['base_score']} / {details['first_score']} / {details['last_score']}")
 
             if best_match and details["accepted"]:
                 if best_match != author:
-                    print(f"    Action     : REPLACED -> {best_match}")
+                    # print(f"    Action     : REPLACED -> {best_match}")
                     replaced_authors += 1
-                else:
-                    print("    Action     : MATCHED but already identical")
+                # else:
+                #     print("    Action     : MATCHED but already identical")
                 updated_authors.append(best_match)
             else:
                 formated = format_author_name(author)
                 if formated != author:
-                    print("---------------------------- HU ME -------------------------")
-                    print(f"    Action     : FORMATTED -> {formated}")
+                    # print("---------------------------- HU ME -------------------------")
+                    # print(f"    Action     : FORMATTED -> {formated}")
                     replaced_authors += 1
                     updated_authors.append(formated)
                 else:
-                    print("---------------------------- HU TUUUss -------------------------")
-                    print("    Action     : KEPT original")
+                    # print("---------------------------- HU TUUUss -------------------------")
+                    # print("    Action     : KEPT original")
                     updated_authors.append(author)
 
         section["authors"] = updated_authors
 
-    print("\nAuthor normalization summary")
-    print(f"  Authors checked : {total_authors}")
-    print(f"  Authors replaced: {replaced_authors}")
+    # print("\nAuthor normalization summary")
+    # print(f"  Authors checked : {total_authors}")
+    # print(f"  Authors replaced: {replaced_authors}")
     return data
 
 

@@ -31,6 +31,9 @@ LLM/temp/
 Input_Eval
 LLM/logs
 results_LLM/
+temp_old/
+tokens/
+compiled_data.xlsx
 
 # API Key 
 api_keys.local

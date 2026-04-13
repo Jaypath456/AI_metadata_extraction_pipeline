@@ -24,7 +24,8 @@
     {
         "journal_name": "annrbfl0044",
         "issue": [
-            1
+            1,
+            2
         ],
         "volume": 44
     },
@@ -281,8 +282,6 @@
     {
         "journal_name": "tulr0100no3",
         "issue": [
-            1,
-            2,
             3
         ],
         "volume": 100

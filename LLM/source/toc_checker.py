@@ -6,30 +6,8 @@ import time
 
 from .metadata_extractor import load_json, save_json 
 from .ocr import extract_text
-from .llm import extract_toc_page, safe_model_name, extract_toc_page_strict
+from .llm import extract_toc_page, safe_model_name, extract_toc_page_strict, extract_toc_page_with_issue_strict, extract_toc_page_with_issue
 
-# model_name = 'gemma3' 
-# model_name = 'qwen3-vl:8b'        
-# model_name = 'qwen3.5:4b'         # Preffered for best performance 
-# model_name = 'qwen3.5:2b'
-# model_name = 'qwen3.5:0.8b'
-
-# if len(sys.argv) < 2:
-#     print("Model name not provided. \nFollowing models are available")
-#     models = ollama_list().models
-#     names = [m.model for m in models] 
-#     for name in names:
-#         print(name)
-#     sys.exit(0)
-
-# if(len(sys.argv) < 3):
-#     print("Directory name not provided. Please provide the directory containing journal folders.")
-#     sys.exit(0)
-
-# model_name = sys.argv[1]
-# directory = sys.argv[2]
-
-# print(f"Running with Model: {model_name}")
 
 def ReturnResults(total_start, count, pages, folder_name="unknown"): 
     total_elapsed = round(time.time() - total_start, 2)
@@ -60,6 +38,7 @@ def ReturnResults(total_start, count, pages, folder_name="unknown"):
         json.dump(result_data, f, indent=2)
 
     return result_data 
+
 
 def check_toc(ocr_filepath, folder_path, split_pages, max_page_scan=15, isStrict=False): 
 
@@ -158,3 +137,146 @@ def check_toc(ocr_filepath, folder_path, split_pages, max_page_scan=15, isStrict
     # NEWLY ADDED: CHECK 
     return ReturnResults(total_start, count, pages, folder_name) 
 
+
+def check_toc_split_pages(ocr_filepath, issue_list, base_folder, split_pages, max_page_scan=15, isStrict=False):
+    """
+    Scans pages to determine which TOC pages belong to which issue.
+    Uses LLM to detect TOC + Issue number, then groups consecutive TOC pages.
+
+    Returns: dict of {issue_key: [page_ids]}
+    """
+
+    folder_name = os.path.basename(base_folder)
+    total_start = time.time()
+
+    start_page  = split_pages["start_page"]
+    end_page    = split_pages["end_page"]
+
+    print(f"  Scanning TOC split pages: {start_page} → {end_page}")
+
+    ocr_data      = load_json(ocr_filepath)
+    entries       = ocr_data.get("entries", [])
+    issue_entries = entries[start_page - 1:end_page]
+
+    raw_results = []
+    count       = 0
+
+    for i, entry in enumerate(issue_entries):
+        page_num  = start_page + i
+        file_path = entry.get("filePath", "")
+        file_name = entry.get("fileName", "")
+        ocr_text  = entry.get("ocrText", "")
+
+        print(f"\nScanning page {page_num}/{end_page}...")
+
+        if not ocr_text:
+            print(f"    Running OCR on {file_name}...")
+            ocr_text = extract_text(file_path, preprocess=True)
+            if not ocr_text.strip():
+                print(f"    OCR returned empty. Skipping.")
+                continue
+            entry["ocrText"] = ocr_text
+
+        start = time.time()
+
+        if isStrict:
+            result, raw = extract_toc_page_with_issue_strict(ocr_text, image_path=file_path)
+        else:
+            result, raw = extract_toc_page_with_issue(ocr_text, image_path=file_path)
+
+        elapsed = round(time.time() - start, 2)
+        print(f"  LLM raw: {raw}  ({elapsed}s)")
+
+        is_toc    = result.get("toc", False)
+        issue_val = result.get("issue", None)
+
+        raw_results.append({
+            "page":     page_num,
+            "file":     file_name,
+            "is_toc":   is_toc,
+            "issue":    issue_val,
+            "response": raw,
+            "time_s":   elapsed,
+        })
+
+        save_json(ocr_filepath, ocr_data)
+        count += 1
+
+        if count >= max_page_scan:
+            break
+
+    # ── Group TOC pages by issue ──
+    toc_by_issue = _group_toc_pages(raw_results, issue_list)
+
+    print(f"\n  TOC split results:")
+    for iss, pg_list in toc_by_issue.items():
+        print(f"    Issue {iss}: pages {pg_list}")
+
+    elapsed_total = round(time.time() - total_start, 2)
+    print(f"  check_toc_split_pages done in {elapsed_total}s")
+
+    return toc_by_issue
+
+
+def _group_toc_pages(raw_results: list, issue_list: list) -> dict:
+    """
+    Groups consecutive TOC pages by issue.
+
+    Rules:
+    - If a TOC page has an explicit issue → assign to that issue
+    - If a TOC page has issue=null → inherit from the group's explicit value
+    - A gap (non-TOC page between TOC pages) = different group = different issue
+    - If still unresolved, assign sequentially from issue_list order
+    """
+
+    toc_pages = [r for r in raw_results if r["is_toc"]]
+
+    if not toc_pages:
+        return {str(iss): [] for iss in issue_list}
+
+    # ── Step 1: Group into consecutive runs — a gap means a new group ──
+    groups = []
+    current_group = [toc_pages[0]]
+
+    for prev, curr in zip(toc_pages, toc_pages[1:]):
+        # Break group if: gap in pages OR both have explicit but different issue numbers
+        gap = curr["page"] != prev["page"] + 1
+        different_issues = (
+            prev["issue"] is not None
+            and curr["issue"] is not None
+            and prev["issue"] != curr["issue"]
+        )
+        if gap or different_issues:
+            groups.append(current_group)
+            current_group = [curr]
+        else:
+            current_group.append(curr)
+    groups.append(current_group)
+
+    # ── Step 2: Find explicit issue per group ──
+    group_issues = []
+    for group in groups:
+        explicit = next((p["issue"] for p in group if p["issue"] is not None), None)
+        group_issues.append(explicit)
+
+    # ── Step 3: Fill null groups sequentially from issue_list ──
+    issue_iter    = iter(issue_list)
+    result_issues = []
+
+    for explicit in group_issues:
+        if explicit is not None:
+            result_issues.append(str(explicit))
+        else:
+            result_issues.append(str(next(issue_iter, "unknown")))
+
+    # ── Step 4: Build final dict {issue_key: [page_ids]} ──
+    toc_by_issue = {str(iss): [] for iss in issue_list}
+
+    for group, issue_key in zip(groups, result_issues):
+        page_ids = [p["page"] for p in group]
+        if issue_key in toc_by_issue:
+            toc_by_issue[issue_key].extend(page_ids)
+        else:
+            toc_by_issue[issue_key] = page_ids
+
+    return toc_by_issue

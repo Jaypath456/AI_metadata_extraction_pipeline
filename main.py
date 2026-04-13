@@ -15,6 +15,7 @@ from Webscraper.databaseScrape import process as process_database_fallback
 from Webscraper.recursiveScrape import scrape_from_database_urls
 from Webscraper.scraper import scrape_from_crossref_result, scrape_without_crossref
 from LLM.ocr_pipeline import ocr_pipeline_entry_point
+from evaluation import evaluationScore 
 
 
 # def start_ocr_pipeline(folder_name, folder_path, llm_dir):
@@ -197,7 +198,7 @@ def main() -> None:
         else: 
             print(f"Running OCR pipeline for folder: {ocr_input_dir}")
             print(f"  Issue: {issue_list} | Volume: {volume}")
-            ocr_pipeline_entry_point(ocr_input_dir, Issue=issue_list, volume=volume) 
+            llm_token_filepath = ocr_pipeline_entry_point(ocr_input_dir, Issue=issue_list, volume=volume) 
         
         logging.info("Starting combinator for folder=%s after OCR wait", folder.name)
         combine_folder_results(folder.name)
@@ -217,6 +218,80 @@ def main() -> None:
     mins  = int((elapsed % 3600) // 60)
     secs  = int(elapsed % 60) 
     print(f"  Pipleline completed for {folder.name} in {elapsed} i.e. {hours:02d}:{mins:02d}:{secs:02d}") 
+
+    # Construct the path: project_root / Output / journal_name
+    evaluation_path = project_root / "Output" / f"{folder.name}.yml"
+    
+    # Pass it as a string (or omit str() if your function accepts Path objects)
+    eval_json = evaluationScore(str(evaluation_path))
+
+    save_final_metrics(llm_token_filepath, eval_json, elapsed) 
+
+import os
+import json
+
+def save_final_metrics(tokens_file_path, eval_data_input, elapsed_time):
+    """
+    Reads the existing token JSON file, uses the evaluation dictionary,
+    combines them, and saves the final consolidated metrics.
+    """
+    # 1. Load the Token Data
+    token_data = {}
+    if tokens_file_path and os.path.exists(tokens_file_path):
+        with open(tokens_file_path, "r", encoding="utf-8") as f:
+            token_data = json.load(f)
+    else:
+        print(f"Warning: Tokens JSON not found at {tokens_file_path}")
+
+    journal_name = token_data.get("journal", "Unknown")
+    tokens_llm = token_data.get("tokens_llm", {})
+    tokens_ocr = token_data.get("tokens_ocr", {})
+
+    # 2. Handle Evaluation Data (It's already a dictionary!)
+    eval_data = {}
+    if isinstance(eval_data_input, dict):
+        eval_data = eval_data_input
+    else:
+        print("Warning: Evaluation data provided is not a valid dictionary.")
+
+    meta = eval_data.get("meta", {})
+    article_summary = eval_data.get("sections", {}).get("articles", {}).get("summary", {})
+
+    # Format the execution time
+    hours = int(elapsed_time // 3600)
+    mins = int((elapsed_time % 3600) // 60)
+    secs = int(elapsed_time % 60)
+    formatted_time = f"{hours:02d}:{mins:02d}:{secs:02d}"
+
+    # 3. Build the combined payload
+    data = {
+        "journal": journal_name,
+        "accuracy": meta.get("overall_score", 0.0),
+        "accuracy_sections": meta.get("section_score", 0.0),
+        "matched_sections": article_summary.get("matched_count", 0),
+        "gt_sections": article_summary.get("total_gt", 0),
+        "generated_sections": article_summary.get("total_cand", 0),
+        
+        "execution_time": formatted_time,
+        "execution_time_seconds": elapsed_time,
+        
+        "tokens_llm": tokens_llm,
+        "tokens_ocr": tokens_ocr
+    }
+
+    # 4. Save the combined data
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    tokens_dir = os.path.join(base_dir, "tokens")
+    os.makedirs(tokens_dir, exist_ok=True)
+    
+    filepath = os.path.join(tokens_dir, f"{journal_name}.json") 
+    
+    try:
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4)
+        print(f"  Final metrics successfully saved to: {filepath}")
+    except Exception as e:
+        print(f"  Failed to save final metrics: {e}")
 
 
 if __name__ == "__main__":

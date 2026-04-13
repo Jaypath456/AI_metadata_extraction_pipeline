@@ -46,7 +46,7 @@ def load_sources(folder_name):
 
     for source_name, source_path in SOURCE_FILES.items():
         if not source_path.exists():
-            print(f"  ✗ {source_name}: folder not found ({source_path})")
+            # print(f"  ✗ {source_name}: folder not found ({source_path})")
             continue
 
         # Find JSON files matching the folder name
@@ -56,7 +56,7 @@ def load_sources(folder_name):
         ]
 
         if not matched_files:
-            print(f"  ✗ {source_name}: no results for '{folder_name}'")
+            # print(f"  ✗ {source_name}: no results for '{folder_name}'")
             continue
 
         # If multiple matches, take the most recent (alphabetically last)
@@ -66,7 +66,7 @@ def load_sources(folder_name):
         try:
             data = load_json(selected)
             sources[source_name] = data
-            print(f"  ✓ {source_name}: loaded {selected.name}")
+            # print(f"  ✓ {source_name}: loaded {selected.name}")
         except (json.JSONDecodeError, Exception) as e:
             print(f"  ✗ {source_name}: failed to load {selected.name} — {e}")
 
@@ -123,7 +123,7 @@ def merge_metadata(sources):
             value = sources[source].get(field, None)
             if value is not None and value != "":
                 result[field] = value
-                print(f"    {field}: \"{value}\" (from {source})")
+                # print(f"    {field}: \"{value}\" (from {source})")
                 break
 
     # issue — merge all lists from all sources
@@ -150,7 +150,7 @@ def merge_metadata(sources):
             for k, v in value.items():
                 if k not in result["issue_date"] and v:
                     result["issue_date"][k] = v
-                    print(f"    issue_date[{k}]: \"{v}\" (from {source})")
+                    # print(f"    issue_date[{k}]: \"{v}\" (from {source})")
 
     # TOC — merge dicts from all sources
     for source in SOURCE_PRIORITY:
@@ -161,11 +161,11 @@ def merge_metadata(sources):
             for k, v in value.items():
                 if k not in result["TOC"]:
                     result["TOC"][k] = v
-                    print(f"    TOC[{k}]: {v} (from {source})")
+                    # print(f"    TOC[{k}]: {v} (from {source})")
         elif isinstance(value, bool) and value:
             result["TOC"]["-1"] = value
 
-    print(f"    issue: {result['issue']}")
+    # print(f"    issue: {result['issue']}")
     return result
 
 # Merge pages 
@@ -212,7 +212,7 @@ def merge_pages(sources, merged_sections, unmatched_map):
                 for field, value in source_page.items():
                     if field not in page_entry and value:
                         page_entry[field] = value
-                print(f"      Page {section_key}: native={page_entry['native']} (from {source_name})")
+                # print(f"      Page {section_key}: native={page_entry['native']} (from {source_name})")
         else:
             # This was a crossref-based section — get page by priority
             for source_name in SOURCE_PRIORITY:
@@ -269,6 +269,9 @@ def enrich_crossref_with_pages(crossref_sections, sources):
  
     for key, cr_section in crossref_sections.items():
         section = dict(cr_section)  # shallow copy — don't mutate the original
+
+        # Set base source
+        section["source"] = "crossref"          # ← ADD
 
         # Ensure all page fields are int regardless of source format
         for field in PAGE_NUMBER_FIELDS:

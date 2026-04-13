@@ -1,4 +1,6 @@
 import json
+from difflib import SequenceMatcher
+
 from .metadata_extractor import load_json, save_json 
 from .ocr import extract_text
 from .llm import is_new_article, extract_article_fields
@@ -15,6 +17,14 @@ from .verifier.verify_article_authors import verify_article_authors
 # def save_json(filepath, data):
 #     with open(filepath, "w", encoding="utf-8") as f:
 #         json.dump(data, f, indent=4, ensure_ascii=False)
+
+
+def _titles_are_duplicate(title_a: str, title_b: str, threshold: float = 0.9) -> bool:
+    if not title_a or not title_b:
+        return False
+    a = title_a.lower().strip()
+    b = title_b.lower().strip()
+    return SequenceMatcher(None, a, b).ratio() >= threshold
 
 
 def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
@@ -115,8 +125,21 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
             print(f"  Attempt {attempt + 1}/{MAX_RETRIES} failed for page {boundary + 1}")
 
         if title_valid:
+            detected_title = extracted.get("title", "")
+
+            # ── Fuzzy deduplicate: skip if too similar to previous article ──
+            if verified_boundaries:
+                last_boundary    = verified_boundaries[-1]
+                last_ocr_text    = entries[last_boundary].get("ocrText", "")
+                last_extracted, _ = extract_article_fields(last_ocr_text, image_path=entries[last_boundary].get("filePath"))
+                last_title       = last_extracted.get("title", "")
+
+                if _titles_are_duplicate(detected_title, last_title):
+                    print(f"  SKIP Page {boundary + 1} — duplicate title: '{detected_title[:50]}'")
+                    continue
+
             verified_boundaries.append(boundary)
-            print(f"  OK Page {boundary + 1} verified as article start")
+            print(f"  OK Page {boundary + 1} verified as article start: '{detected_title[:50]}'")
         else:
             print(f"  NO Page {boundary + 1} filtered out (no valid title after {MAX_RETRIES} attempts)")
 
@@ -126,6 +149,10 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
 
     # Phase 2: Extract data for each article
     print(f"\nPhase 2: Extracting article data...\n")
+
+    # ── Compute section offset from existing sections in metadata ──
+    section_offset = len(metadata.get("sections", {}))
+    print(f"  Existing sections: {section_offset} — articles will start from slot {section_offset + 1}")
 
     MAX_RETRIES = 3
 
@@ -180,7 +207,7 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
         #     external_link = get_external_link(doi_result["link"]) 
 
         metadata["pages"].append({
-            "id":     i + 1,
+            "id":     i + 1 + section_offset,
             "native": native_file
         })
 
@@ -207,7 +234,8 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
             "issue": issue_key
         }
 
-        metadata["sections"][str(i + 1)] = section
+        # Offset section index by 1 if editor section already occupies slot 1
+        metadata["sections"][str(i + 1 + section_offset)] = section 
 
     save_json(metadata_filepath, metadata)
     print(f"\n  {len(article_boundaries)} articles saved to: {metadata_filepath}")
