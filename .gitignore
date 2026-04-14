@@ -35,6 +35,7 @@ results_LLM/
 temp_old/
 tokens/
 tokens_v2/
+tokens_final/
 compiled_data.xlsx
 
 # API Key 

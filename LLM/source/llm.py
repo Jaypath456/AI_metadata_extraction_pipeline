@@ -294,7 +294,7 @@ def is_title_page(ocr_text, title, image_path=None):
         "  - May include a university seal or logo\n\n"
         "Answer NO if:\n"
         "  - The journal title is missing\n"
-        "  - Articles are listed WITH PAGE NUMBERS (that's a table of contents)\n"
+        "  - Articles are listed WITH PAGE NUMBERS (that's a table of contents, contents, in this article)\n"
         "  - It's the start of an article — even if the journal name appears on the page, if there is an article title, author name, abstract, or body text, it is NOT a title page\n\n"
         "RULES:\n"
         "  - Respond with ONLY YES or NO\n"
