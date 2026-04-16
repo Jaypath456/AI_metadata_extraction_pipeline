@@ -256,27 +256,26 @@ def is_english_journal(ocr_text, image_path=None):
     return raw.strip().upper().startswith("YES"), raw
 
 def is_english_toc_page(ocr_text, image_path=None):
-    """
-    Determines if a TOC page is in English.
-    Returns (bool, raw)
-    """
     system_prompt = (
         "You are part of a development pipeline. "
         "Returning anything other than YES or NO will crash the pipeline.\n\n"
-        "TASK: Is this TABLE OF CONTENTS page written in ENGLISH?\n\n"
+        "TASK: Is this TABLE OF CONTENTS page written primarily in ENGLISH?\n\n"
         "Answer YES if:\n"
-        "  - The article titles listed are in English\n"
-        "  - The TOC headings/labels are in English\n\n"
+        "  - The MAJORITY of article titles listed are in English\n"
+        "  - Even if some titles are in another language, if most are English — answer YES\n"
+        "  - The TOC contains a significant portion of English content\n\n"
         "Answer NO if:\n"
-        "  - The article titles are in another language\n"
-        "  - Only page numbers or author names are in English\n\n"
+        "  - The MAJORITY of article titles are in another language (e.g. Portuguese, Spanish, French)\n"
+        "  - Only page numbers or author names happen to be in English\n"
+        "  - Almost all titles are non-English\n\n"
         "RULES:\n"
         "  - Respond with ONLY YES or NO\n"
+        "  - When in doubt, prefer YES if at least half the titles are English\n"
     )
 
     raw = _call_llm(
         system_prompt,
-        f"Is this TOC page in English?\n\n{ocr_text}",
+        f"Is the majority of this TOC page in English?\n\n{ocr_text}",
         image_path=image_path
     )
 
@@ -419,6 +418,104 @@ def is_editor_page(ocr_text, image_path=None):
     return result, raw
 
 
+def is_english_title(title: str) -> bool:
+    """Quick check if a title appears to be in English."""
+    if not title:
+        return False
+
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than YES or NO will crash the pipeline.\n\n"
+        "TASK: Is this article title written in English?\n\n"
+        "Answer YES if the title is in English.\n"
+        "Answer NO if the title is in another language.\n\n"
+        "RULES:\n"
+        "  - Respond with ONLY YES or NO\n"
+    )
+
+    raw = _call_llm(system_prompt, f"Is this title in English?\n\n{title}")
+    return raw.strip().upper().startswith("YES")
+
+
+def get_article_title_from_page(ocr_text, image_path=None):
+    """
+    Extracts the actual article title from the page — regardless of language.
+    Used to correct generic TOC labels like 'Translations', 'Continued', etc.
+    """
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "TASK: Extract the ARTICLE TITLE from this page.\n\n"
+        "The title is the main heading at the top of the article — it may be in any language.\n"
+        "If the article has both a native language title AND an English title, return the English one.\n"
+        "If only a non-English title exists, return that.\n\n"
+        "RULES:\n"
+        "  - Return ONLY a JSON object with key: title\n"
+        "  - title: The article title string, or null if not found\n"
+        "  - Do NOT wrap in markdown code fences\n"
+        "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT:\n"
+        '{"title": "The Rise and Fall of International Law"}\n'
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Extract the article title from this page.\n\n{ocr_text}",
+        image_path=image_path
+    )
+
+    try:
+        result = json.loads(raw)
+        return result.get("title")
+    except json.JSONDecodeError:
+        return None
+    
+
+
+def get_english_title_for_article(ocr_filepath, file_page, ocr_text=None, image_path=None):
+    """
+    For non-English journals — checks if an article has an English title on its first page.
+    Many journals include both native language and English titles.
+    
+    Returns: English title string or None
+    """
+    if not ocr_text and not image_path:
+        return None
+
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive OCR text and an image of an article's first page.\n\n"
+        "TASK: Find the ENGLISH title of this article if one exists.\n\n"
+        "Many non-English journals include:\n"
+        "  - An English title alongside the native language title\n"
+        "  - A translated title in a subtitle or footnote\n"
+        "  - Both versions on the first page\n\n"
+        "Return the English title if found, null if the article only has a non-English title.\n\n"
+        "RULES:\n"
+        "  - Return ONLY a JSON object with key: englishTitle\n"
+        "  - englishTitle: The English title string, or null if not found\n"
+        "  - Do NOT wrap in markdown code fences\n"
+        "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT (English title found):\n"
+        '{"englishTitle": "The Promise and Peril of AI for People with Disabilities"}\n\n'
+        "EXAMPLE OUTPUT (no English title):\n"
+        '{"englishTitle": null}\n'
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Find the English title of this article if one exists.\n\n{ocr_text or ''}",
+        image_path=image_path
+    )
+
+    try:
+        result = json.loads(raw)
+        return result.get("englishTitle")
+    except json.JSONDecodeError:
+        return None
+
+
 def is_introduction_page(ocr_text, journal_title=None, image_path=None):
     
     title_hint = f" The journal's full title is '{journal_title}'." if journal_title else ""
@@ -439,7 +536,10 @@ def is_introduction_page(ocr_text, journal_title=None, image_path=None):
         "  - A title page or front cover\n"
         "  - A list of editorial board members (masthead)\n"
         "  - The first page of a regular article\n"
-        "  - A small mention or excerpt — it must be a dedicated page\n\n"
+        "  - A continuation page of an article (has a page number in header/footer, running title, or footnotes)\n"
+        "  - A page with a running header showing author names\n"
+        "  - A small mention or excerpt — it must be a dedicated page\n"
+        "  - Body text that happens to summarize other articles — it must have 'Introduction', 'Foreword', or 'About [Journal]' as a clear heading at the TOP\n\n"
         "RULES:\n"
         "  - Return ONLY a JSON object with keys: isIntroductionPage, title\n"
         "  - isIntroductionPage: true or false\n"
@@ -557,7 +657,7 @@ def extract_article_fields(ocr_text, image_path=None):
         "TASK: Extract the article title and authors from the text below.\n\n"
         "RULES:\n"
         "  - Return ONLY a JSON object with keys: title, authors\n"
-        "  - title: The full article title as a string\n"
+        "  - title: The full article title as a string. If the article has both a non-English title and an English title, return the English title\n"
         "  - authors: A list of author names, each as a string\n"
         "  - Use null for any field you cannot find\n"
         "  - Do NOT include journal name, volume, or issue as the title\n"

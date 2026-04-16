@@ -5,6 +5,7 @@ import time
 import json
 from datetime import datetime
 import argparse
+import re
 
 # Handle both direct run and package import
 if __name__ == "__main__":
@@ -13,9 +14,9 @@ if __name__ == "__main__":
     from source.find_page_offset import get_page_offset_from_split
     from source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
     from source.metadata_extractor import extract_metadata, find_title_page, find_editor_page, find_introduction_page
-    from source.scan_articles import scan_articles
+    from source.scan_articles import scan_articles, scan_first_article, extract_article_doi, get_external_link
     from source.toc_checker import check_toc, check_toc_split_pages
-    from source.llm import model_name, is_title_page, extract_page_issue_number, is_english_journal, is_english_toc_page
+    from source.llm import model_name, is_title_page, extract_page_issue_number, is_english_journal, is_english_toc_page, get_english_title_for_article, is_english_title, get_article_title_from_page
     from source.toc_extractor import get_toc_pages, extract_toc_articles
     from source.ocr import save_logs, set_journal, extract_text
     from source.split_issue_pages import SplitIssueCount
@@ -27,9 +28,9 @@ else:
     from .source.find_page_offset import get_page_offset_from_split
     from .source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
     from .source.metadata_extractor import extract_metadata, find_title_page, find_editor_page, find_introduction_page
-    from .source.scan_articles import scan_articles
+    from .source.scan_articles import scan_articles, scan_first_article, extract_article_doi, get_external_link
     from .source.toc_checker import check_toc, check_toc_split_pages
-    from .source.llm import model_name, is_title_page, extract_page_issue_number, is_english_journal, is_english_toc_page
+    from .source.llm import model_name, is_title_page, extract_page_issue_number, is_english_journal, is_english_toc_page, get_english_title_for_article, is_english_title, get_article_title_from_page
     from .source.toc_extractor import get_toc_pages, extract_toc_articles
     from .source.ocr import save_logs, set_journal, extract_text
     from .source.split_issue_pages import SplitIssueCount
@@ -242,6 +243,72 @@ def filter_english_toc_pages(toc_pages, ocr_filepath):
         print(f"  No English TOC found — using all TOC pages: {toc_pages}")
         return toc_pages
 
+
+def enrich_articles_with_english_titles(articles, page_offset, ocr_filepath):
+
+    ocr_data = load_json(ocr_filepath)
+    entries  = ocr_data.get("entries", [])
+
+    for article in articles:
+        title       = article.get("title", "")
+        native_page = article.get("page")
+
+        if native_page is None:
+            continue
+
+        file_page = native_page + page_offset
+        idx       = file_page - 1
+
+        if idx < 0 or idx >= len(entries):
+            continue
+
+        entry    = entries[idx]
+        ocr_text = entry.get("ocrText", "")
+        img_path = entry.get("filePath")
+
+        if not ocr_text:
+            ocr_text = extract_text(img_path, preprocess=True) if img_path else ""
+            if ocr_text.strip():
+                entry["ocrText"] = ocr_text
+
+        GENERIC_TOC_LABELS = {
+            "translations", "translation", "directives for contributions",
+            "normas", "guidelines", "instructions", "notes", "continued",
+            "foreword", "preface", "introduction", "editorial"
+        }
+
+        def _is_generic_label(title: str) -> bool:
+            return title.lower().strip() in GENERIC_TOC_LABELS
+
+        # ── Only scan for better title if current title is not English ──
+        if not is_english_title(title) or _is_generic_label(title):
+            print(f"    Scanning page {file_page} for English title (TOC title: '{title[:40]}')")
+            page_title = get_article_title_from_page(ocr_text=ocr_text, image_path=img_path)
+
+            if page_title and page_title.strip() != title.strip():
+                print(f"    ✓ Title from page: '{page_title[:50]}'")
+                article["title"] = page_title
+            else:
+                print(f"    No better title found — keeping TOC title")
+        else:
+            print(f"    Title already English — keeping: '{title[:50]}'")
+
+        # ── Extract DOI via regex from first page ──
+        doi_match = re.search(r'\b(10\.\d{4,}/[^\s]+)', ocr_text or "")
+        if doi_match:
+            doi = doi_match.group(1).rstrip('.,;)')
+            article["doi"] = doi
+            external_link = get_external_link(doi)
+            if external_link:
+                article["external_url"] = external_link
+            print(f"    ✓ DOI found: {doi}")
+
+
+
+    save_json(ocr_filepath, ocr_data)
+    return articles
+
+
 def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath, isEnglish = True):
 
     print(f"OCR pipeline Articles Metadata --- Received base_folder: {base_folder}") 
@@ -263,28 +330,54 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
     toc_page_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
 
+    # # Extract and verify metadata: 
+    # metadata = extract_metadata(ocr_filepath, metadata_filepath, toc_page_scan_count, volume, issue_num, start_page)    
+
+    # if(str(issue_num) == '1' or int(issue_num) == 1): 
+    #     title = metadata["title"]  
+    #     # Find Title Page 
+    #     metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num) 
+
+
+    # ── Find first article page to scope gap scan ──
+    first_article_file_page = scan_first_article(split_pages, page_offset, ocr_filepath, max_pages=50)
+
+    # ── Compute scan limit — don't scan beyond first article ──
+    if first_article_file_page:
+        scan_limit = first_article_file_page - start_page  # pages available before first article
+    else:
+        scan_limit = toc_page_scan_count  # fallback to structure.yml count
+
+    effective_scan = max(scan_limit, toc_page_scan_count)  # always at least toc_page_scan_count
+
     # Extract and verify metadata: 
-    metadata = extract_metadata(ocr_filepath, metadata_filepath, toc_page_scan_count, volume, issue_num, start_page)    
+    metadata = extract_metadata(ocr_filepath, metadata_filepath, effective_scan, volume, issue_num, start_page)
 
     if(str(issue_num) == '1' or int(issue_num) == 1): 
         title = metadata["title"]  
         # Find Title Page 
-        metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num) 
+        metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num)     
 
     # Find Editor Note 
-    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, toc_page_scan_count)
+    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, effective_scan)
 
     # Introduction Page 
-    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page, toc_page_scan_count)
+    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page, effective_scan)
 
     toc_pages = None
+    toc_pages_all = None
 
     if(toc_page_scan_count != 0): 
-        print(f"\nTOC page scan count: {toc_page_scan_count}")
+
+
         # Table of Contents (ToC) checking process:
-        toc_results = check_toc(ocr_filepath, base_folder, split_pages, toc_page_scan_count, isStrict) 
-        # print("TOC Check Results:") 
-        # print(json.dumps(toc_results, indent=4)) 
+        print(f"\nTOC page scan count: {effective_scan}")
+        scoped_split = dict(split_pages)
+        if first_article_file_page:
+            scoped_split["end_page"] = first_article_file_page - 1
+        toc_results = check_toc(ocr_filepath, base_folder, scoped_split, effective_scan, isStrict)
+
+        toc_pages_all = toc_pages
 
         # Get Page who has ToC: If not then return None 
         toc_pages = get_toc_pages(toc_results) 
@@ -295,7 +388,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
     # Return in metadata if we have table of content
     issue_key = str(split_pages["issue"])  # ← use split_pages issue, not issue_list[0]
-    metadata["TOC"][issue_key] = has_toc(toc_pages)  # ← merge, don't replace entire dict
+    metadata["TOC"][issue_key] = has_toc(toc_pages_all)  # ← merge, don't replace entire dict
 
     with open(metadata_filepath, "w", encoding="utf-8") as f:
         json.dump(metadata, f, indent=4, ensure_ascii=False)
@@ -304,132 +397,26 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
     # Extracting Articles List from TOC pages: If toc_pages is None or empty, it will skip this step and return None
     if toc_pages: 
-        print(f"\nTOC found on page(s): {toc_pages}") 
 
-        # Parse True if you want to use LLM for article extraction, False for regex-based extraction
-        # def extract_toc_articles_entries(ocr_filepath, toc_page_numbers, folder_path):
-        # articles = extract_toc_articles_entries(ocr_filepath, toc_pages, base_folder)    
-        articles = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages, base_folder) 
+        print(f"\nTOC found on page(s): {toc_pages}")
+        articles = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages, base_folder)
         print("Extracted Articles from TOC:")
-        # print(json.dumps(articles, indent=4))  
+        # print(json.dumps(articles, indent=4))
+
+        if articles and not isEnglish:
+            articles = enrich_articles_with_english_titles(articles, page_offset, ocr_filepath)
 
         if articles:
-            # metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key)
             metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section)
-            isCalculated = True 
-            
-            # scanning remaining articles 
+            isCalculated = True
 
-            # ── Find first non-editor article to determine gap ──
-            EDITOR_PREFIXES = [
-                "editor's note", "editors note", "editors' note",
-                "editor note", "from the editor", "letter from the editor",
-                "editor's letter",
-            ]
-
-            def is_editor_article(article):
-                title = (article.get("title") or "").lower().strip()
-                return any(p in title for p in EDITOR_PREFIXES)
-
-            first_real_article = next(
-                (a for a in articles if not is_editor_article(a)),
-                None
-            )
-
-            if first_real_article:
-                first_article_file_page = first_real_article["page"] + page_offset
-                gap_start = start_page + toc_page_scan_count   
-                gap_end   = first_article_file_page - 1
-
-                if gap_end >= gap_start:
-                    print(f"\n\n  ── Gap scan: checking pages {gap_start}→{gap_end} for editor/intro ──\n\n")
-                    gap_pages = gap_end - gap_start + 1
-
-                    if not editor_section:
-                        metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num,start_page=gap_start, MAX_PAGES=gap_pages)
-                        if editor_section:
-                            metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
-
-                    if not intro_section_data:
-                        metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
+            # ── Deduplicate editor if TOC listed it as an article ──
+            if editor_section:
+                metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
     
     if not isCalculated:
         print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
         metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)  
-
-        # ── Check for TOC if not already found ──
-        if not has_toc(toc_pages) and toc_page_scan_count != 0:
-            print(f"\n  Re-checking for TOC after scan...")
-            toc_results_retry = check_toc(ocr_filepath, base_folder, split_pages, toc_page_scan_count, isStrict)
-            toc_pages_retry   = get_toc_pages(toc_results_retry)
-
-            if not isEnglish and toc_pages_retry:
-                toc_pages_retry = filter_english_toc_pages(toc_pages_retry, ocr_filepath)
-
-            if toc_pages_retry:
-                print(f"  ✓ TOC found on retry: {toc_pages_retry}")
-                metadata["TOC"][issue_key] = has_toc(toc_pages_retry)
-
-                # ── Extract articles from English TOC and replace scan_articles results ──
-                articles_retry = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages_retry, base_folder)
-
-                if articles_retry:
-                    print(f"  ✓ Re-processing articles from English TOC — replacing scan_articles results")
-
-                    # Clear existing scan_articles sections (keep only non-article sections)
-                    STRUCTURAL_TYPES = {"titlepage", "notes", "intro", "contents", "comments"}
-                    existing_sections = metadata.get("sections", {})
-                    metadata["sections"] = {
-                        k: v for k, v in existing_sections.items()
-                        if v.get("type") in STRUCTURAL_TYPES
-                    }
-                    metadata["pages"] = []
-                    save_json(metadata_filepath, metadata)
-
-                    metadata = process_articles_toc(
-                        articles_retry, page_offset, end_page,
-                        ocr_filepath, metadata_filepath, issue_key, editor_section
-                    )
-                    print(f"  ✓ Articles replaced with English TOC results")
-                else:
-                    print(f"  ✗ No articles extracted from retry TOC — keeping scan_articles results")
-                    save_json(metadata_filepath, metadata)
-
-        # ── Gap scan: find first real article from saved sections ──
-        metadata = load_json(metadata_filepath)   # ← reload to get latest state
-        sections = metadata.get("sections", {}) if metadata else {}
-
-        EDITOR_PREFIXES = [
-            "editor's note", "editors note", "editors' note",
-            "editor note", "from the editor", "letter from the editor",
-            "editor's letter", "foreword", "preface",
-        ]
-
-        first_real_page = None
-        for sec in sorted(sections.values(), key=lambda s: s.get("first_page", 9999)):
-            sec_type  = sec.get("type", "")
-            sec_title = (sec.get("title") or "").lower().strip()
-            is_editor = any(p in sec_title for p in EDITOR_PREFIXES) or sec_type == "notes"
-            if not is_editor and sec.get("first_page"):
-                first_real_page = sec["first_page"]
-                break
-
-        if first_real_page:
-            gap_start = start_page + toc_page_scan_count   
-            gap_end   = first_real_page - 1
-
-            if gap_end >= gap_start:
-                print(f"\n\n  ── Gap scan: checking pages {gap_start}→{gap_end} for editor/intro ──\n\n") 
-                gap_pages = gap_end - gap_start + 1
-
-                if not editor_section:
-                    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
-                    if editor_section:
-                        metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
-
-                if not intro_section_data:
-                    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
-
 
     # ----- END ----- 
 
@@ -439,9 +426,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     return metadata  
 
 
-def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
-                             metadata_filepath, ocr_filepath, isEnglish=True,
-                             isScanPages=True, prev_date=None):
+def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume, metadata_filepath, ocr_filepath, isEnglish=True, isScanPages=True, prev_date=None):
     """
     Process a single issue when we already know its TOC page(s).
     
@@ -461,181 +446,88 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
 
     issue_key          = str(issue_num)
     editor_section     = None
-    editor_title       = None        
+    editor_title       = None
     intro_section_data = None
-    intro_title        = None        
+    intro_title        = None
 
     MAX_META_PAGES = max(page_offset, 1) 
+    # metadata = extract_metadata(ocr_filepath, metadata_filepath, MAX_META_PAGES, volume, issue_num, start_page)
 
-    # if isScanPages:
-        # ── Full scan: metadata, title page, editor page ──
-    MAX_META_PAGES = max(page_offset, 1) 
-    metadata = extract_metadata(ocr_filepath, metadata_filepath, MAX_META_PAGES, volume, issue_num, start_page)
+    # if(str(issue_num) == '1' or int(issue_num) == 1): 
+    #     title    = metadata.get("title", "")
+    #     metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num)
+
+    # ── Find first article page to scope all scans ──
+    first_article_file_page = scan_first_article(split_pages, page_offset, ocr_filepath, max_pages=50)
+
+    # ── Compute effective scan limit ──
+    if first_article_file_page:
+        scan_limit = first_article_file_page - start_page
+    else:
+        scan_limit = MAX_META_PAGES
+
+    effective_scan = max(scan_limit, MAX_META_PAGES)
+
+    metadata = extract_metadata(ocr_filepath, metadata_filepath, effective_scan, volume, issue_num, start_page)
 
     if(str(issue_num) == '1' or int(issue_num) == 1): 
         title    = metadata.get("title", "")
         metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num)
 
-    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, MAX_META_PAGES)
+    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, effective_scan)
 
-    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page, MAX_META_PAGES)
-    # else:
-    #     # ── Skip heavy scans — load existing metadata and reuse date ──
-    #     print(f"  Skipping metadata/editor scan for Issue {issue_num} (isScanPages=False)")
-    #     metadata = load_json(metadata_filepath)
-
-    #     if metadata:
-    #         # Add issue number to the issue list if not already there
-    #         if "issue" not in metadata:
-    #             metadata["issue"] = []
-    #         if issue_key not in metadata["issue"]:
-    #             metadata["issue"].append(issue_key)
-
-    #         # Set date for this issue
-    #         if "issue_date" not in metadata:
-    #             metadata["issue_date"] = {}
-    #         if prev_date:
-    #             metadata["issue_date"][issue_key] = prev_date
-    #             print(f"  Using date from previous issue: {prev_date}")
-
-    #         # Save immediately
-    #         with open(metadata_filepath, "w", encoding="utf-8") as f:
-    #             json.dump(metadata, f, indent=4, ensure_ascii=False)
+    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page, effective_scan)
 
     # Store TOC pages in metadata
     if "TOC" not in metadata:
         metadata["TOC"] = {}
-    metadata["TOC"][issue_key] = has_toc(toc_pages)
+
+    toc_pages_all = toc_pages
+
+    # ── Filter English TOC if already known ──
+    if toc_pages and not isEnglish:
+        toc_pages = filter_english_toc_pages(toc_pages, ocr_filepath)
+
+    if not toc_pages:
+        toc_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
+        if toc_scan_count != 0:
+            scoped_split = dict(split_pages)
+            if first_article_file_page:
+                scoped_split["end_page"] = first_article_file_page - 1
+            print(f"\n  TOC page scan count: {effective_scan}")
+            toc_results = check_toc(ocr_filepath, base_folder, scoped_split, effective_scan, isStrict)
+            toc_pages   = get_toc_pages(toc_results)
+            toc_pages_all = toc_pages
+
+            if not isEnglish and toc_pages:
+                toc_pages = filter_english_toc_pages(toc_pages, ocr_filepath)
+
+    metadata["TOC"][issue_key] = has_toc(toc_pages_all)
 
     with open(metadata_filepath, "w", encoding="utf-8") as f:
         json.dump(metadata, f, indent=4, ensure_ascii=False)
 
     isCalculated = False
 
-    # ── For non-English journals, prefer English TOC if available ──
-    if not isEnglish and toc_pages:
-        toc_pages = filter_english_toc_pages(toc_pages, ocr_filepath)
-
     print(f"  TOC found on page(s): {toc_pages}")
     articles = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages, base_folder)
     print("  Extracted Articles from TOC:")
     # print(json.dumps(articles, indent=4))
 
+    if articles and not isEnglish:
+            articles = enrich_articles_with_english_titles(articles, page_offset, ocr_filepath)
+
     if articles:
         metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section)
         isCalculated = True
 
-        # scanning remaining articles 
-
-            # ── Find first non-editor article to determine gap ──
-        EDITOR_PREFIXES = [
-            "editor's note", "editors note", "editors' note",
-            "editor note", "from the editor", "letter from the editor",
-            "editor's letter",
-        ]
-
-        def is_editor_article(article):
-            title = (article.get("title") or "").lower().strip()
-            return any(p in title for p in EDITOR_PREFIXES)
-
-        first_real_article = next(
-            (a for a in articles if not is_editor_article(a)),
-            None
-        )
-
-        if first_real_article:
-            first_article_file_page = first_real_article["page"] + page_offset
-            gap_start = start_page + MAX_META_PAGES
-            gap_end   = first_article_file_page - 1
-
-            if gap_end >= gap_start:
-                print(f"\n\n  ── Gap scan: checking pages {gap_start}→{gap_end} for editor/intro ──\n\n")
-                gap_pages = gap_end - gap_start + 1
-
-                if not editor_section:
-                    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num,start_page=gap_start, MAX_PAGES=gap_pages)
-                    if editor_section:
-                        metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
-
-                if not intro_section_data:
-                    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
+        # ── Deduplicate editor if TOC listed it as an article ──
+        if editor_section:
+            metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
 
     if not isCalculated:
-        print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
+        print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...") 
         metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
-
-        # ── Check for TOC if not already found ──
-        if not has_toc(toc_pages):
-            print(f"\n  Re-checking for TOC after scan...")
-            toc_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
-
-            if toc_scan_count != 0:
-                toc_results_retry = check_toc(ocr_filepath, base_folder, split_pages, toc_scan_count, isStrict)
-                toc_pages_retry   = get_toc_pages(toc_results_retry)
-
-                if not isEnglish and toc_pages_retry:
-                    toc_pages_retry = filter_english_toc_pages(toc_pages_retry, ocr_filepath)
-
-                if toc_pages_retry:
-                    print(f"  ✓ TOC found on retry: {toc_pages_retry}")
-                    metadata["TOC"][issue_key] = has_toc(toc_pages_retry)
-
-                    articles_retry = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages_retry, base_folder)
-
-                    if articles_retry:
-                        print(f"  ✓ Re-processing articles from English TOC — replacing scan_articles results")
-                        STRUCTURAL_TYPES = {"titlepage", "notes", "intro", "contents", "comments"}
-                        existing_sections = metadata.get("sections", {})
-                        metadata["sections"] = {
-                            k: v for k, v in existing_sections.items()
-                            if v.get("type") in STRUCTURAL_TYPES
-                        }
-                        metadata["pages"] = []
-                        save_json(metadata_filepath, metadata)
-
-                        metadata = process_articles_toc(
-                            articles_retry, page_offset, end_page,
-                            ocr_filepath, metadata_filepath, issue_key, editor_section
-                        )
-                        print(f"  ✓ Articles replaced with English TOC results")
-                    else:
-                        print(f"  ✗ No articles extracted from retry TOC — keeping scan_articles results")
-                        save_json(metadata_filepath, metadata)
-
-        # ── Gap scan: find first real article from saved sections ──
-        metadata = load_json(metadata_filepath)   # ← reload to get latest state
-        sections = metadata.get("sections", {}) if metadata else {}
-
-        EDITOR_PREFIXES = [
-            "editor's note", "editors note", "editors' note",
-            "editor note", "from the editor", "letter from the editor",
-            "editor's letter", "foreword", "preface",
-        ]
-
-        first_real_page = None
-        for sec in sorted(sections.values(), key=lambda s: s.get("first_page", 9999)):
-            sec_type  = sec.get("type", "")
-            sec_title = (sec.get("title") or "").lower().strip()
-            is_editor = any(p in sec_title for p in EDITOR_PREFIXES) or sec_type == "notes"
-            if not is_editor and sec.get("first_page"):
-                first_real_page = sec["first_page"]
-                break
-
-        if first_real_page:
-            gap_start = start_page + MAX_META_PAGES
-            gap_end   = first_real_page - 1
-
-            if gap_end >= gap_start:
-                print(f"\n\n  ── Gap scan: checking pages {gap_start}→{gap_end} for editor/intro ──\n\n") 
-                gap_pages = gap_end - gap_start + 1
-
-                if not editor_section:
-                    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
-                    if editor_section:
-                        metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
-
-                if not intro_section_data:
-                    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
 
     print(f"\nExtracted Metadata for {journal_name}\n")
     return metadata

@@ -59,9 +59,9 @@ def verify_date(value):
             return True, "Valid (season format)"
         return False, f"Year out of range: {year}"
 
-    # Check for Month-range + Year (e.g. "January-March 2025")
+    # Check for Month-range + Year (e.g. "January-March 2025", "jan./jun. 2025", "Jan-Mar 2025")
     range_pattern = re.compile(
-        r"^[A-Za-z]+[-/][A-Za-z]+\s+(\d{4})$"
+        r"^[A-Za-z]+\.?\s*[-/]\s*[A-Za-z]+\.?\s+(\d{4})$"
     )
     range_match = range_pattern.match(value_str)
     if range_match:

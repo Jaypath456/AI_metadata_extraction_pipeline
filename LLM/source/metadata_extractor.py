@@ -289,7 +289,7 @@ def _clean_editor_title(raw_title):
         "letter from the editor:", "editor's letter:",
         "editor's note", "editors note", "editors' note",
         "editor note", "from the editor", "letter from the editor",
-        "editor's letter",
+        "editor's letter", "Editorial", "editorial",
     ]
     
     raw_title_stripped = raw_title.strip()

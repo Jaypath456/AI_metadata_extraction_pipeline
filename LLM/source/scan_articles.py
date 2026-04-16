@@ -241,3 +241,61 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
     print(f"\n  {len(article_boundaries)} articles saved to: {metadata_filepath}")
 
     return metadata 
+
+
+def scan_first_article(split_pages, page_offset, ocr_filepath, max_pages=50):
+    """
+    Scans pages sequentially to find the FIRST article start.
+    Does NOT save anything — just returns the first article's file page number.
+
+    Args:
+        split_pages: split info with start_page, end_page
+        page_offset: offset between file page and native page
+        ocr_filepath: path to ocrData JSON
+        max_pages: max pages to scan before giving up
+
+    Returns:
+        int or None: file page number of first article, or None if not found
+    """
+    ocr_data = load_json(ocr_filepath)
+    entries  = ocr_data.get("entries", [])
+
+    start_page  = split_pages["start_page"]
+    end_page    = split_pages["end_page"]
+    start_index = start_page - 1
+    end_index   = min(start_index + max_pages, end_page)
+
+    print(f"\n{'='*60}")
+    print(f"First Article Scan")
+    print(f"Scanning pages {start_page} → {start_page + max_pages - 1} (max {max_pages})")
+    print(f"{'='*60}\n")
+
+    for i in range(start_index, end_index):
+        if i >= len(entries):
+            break
+
+        entry     = entries[i]
+        file_name = entry.get("fileName", "")
+        ocr_text  = entry.get("ocrText", "")
+
+        if not ocr_text:
+            print(f"  Running OCR on {file_name}...")
+            ocr_text = extract_text(entry.get("filePath", ""), preprocess=True)
+            if not ocr_text.strip():
+                print(f"  OCR empty. Skipping.")
+                continue
+            entry["ocrText"] = ocr_text
+
+        result = is_new_article(ocr_text, image_path=entry.get("filePath"))
+
+        if result:
+            file_page = i + 1
+            print(f"  ✓ First article found at file page {file_page} ({file_name})")
+            save_json(ocr_filepath, ocr_data)
+            return file_page
+
+        print(f"  - Page {i + 1} ({file_name}) — not an article start")
+
+    save_json(ocr_filepath, ocr_data)
+    print(f"  ✗ No article found in first {max_pages} pages")
+    return None

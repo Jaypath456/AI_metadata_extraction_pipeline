@@ -341,7 +341,7 @@ def _clean_editor_title(raw_title):
         # ── WITHOUT colon — entire title is the prefix ──
         "editor's note", "editors note", "editors' note",
         "editor note", "from the editor", "letter from the editor",
-        "editor's letter", "foreword", "preface",
+        "editor's letter", "Editorial", "editorial",
     ]
     
     raw_title_stripped = raw_title.strip()
@@ -503,8 +503,8 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         section = {
             "title":        article.get("title", "") or "",
             "authors":      article.get("authors", []) or [],
-            "doi":          "",
-            "external_url": "",
+            "doi":          article.get("doi", "") or "",
+            "external_url": article.get("external_url", "") or "",
             "first_page": start_file, 
             "last_page": end_file, 
             "first_page_native": start_file - page_offset, 
