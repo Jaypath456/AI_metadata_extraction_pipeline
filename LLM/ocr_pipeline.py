@@ -338,7 +338,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
             if first_real_article:
                 first_article_file_page = first_real_article["page"] + page_offset
-                gap_start = toc_page_scan_count + 1
+                gap_start = start_page + toc_page_scan_count   
                 gap_end   = first_article_file_page - 1
 
                 if gap_end >= gap_start:
@@ -415,7 +415,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
                 break
 
         if first_real_page:
-            gap_start = toc_page_scan_count + 1
+            gap_start = start_page + toc_page_scan_count   
             gap_end   = first_real_page - 1
 
             if gap_end >= gap_start:
@@ -545,7 +545,7 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
 
         if first_real_article:
             first_article_file_page = first_real_article["page"] + page_offset
-            gap_start = MAX_META_PAGES + 1
+            gap_start = start_page + MAX_META_PAGES
             gap_end   = first_article_file_page - 1
 
             if gap_end >= gap_start:
@@ -622,7 +622,7 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
                 break
 
         if first_real_page:
-            gap_start = MAX_META_PAGES + 1
+            gap_start = start_page + MAX_META_PAGES
             gap_end   = first_real_page - 1
 
             if gap_end >= gap_start:
