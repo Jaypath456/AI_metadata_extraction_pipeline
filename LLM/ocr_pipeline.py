@@ -416,7 +416,41 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     
     if not isCalculated:
         print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
-        metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)  
+        metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
+
+        # ── For non-English journals, extract DOI from each article's first page ──
+        if not isEnglish:
+            ocr_data = load_json(ocr_filepath)
+            entries  = ocr_data.get("entries", [])
+            updated  = False
+
+            for sec_key, section in metadata.get("sections", {}).items():
+                if section.get("type") in {"titlepage", "notes", "intro", "contents"}:
+                    continue
+                first_page = section.get("first_page")
+                if not first_page:
+                    continue
+
+                idx = first_page - 1
+                if idx < 0 or idx >= len(entries):
+                    continue
+
+                ocr_text = entries[idx].get("ocrText", "")
+                if not ocr_text:
+                    continue
+
+                doi_match = re.search(r'\b(10\.\d{4,}/[^\s]+)', ocr_text)
+                if doi_match:
+                    doi = doi_match.group(1).rstrip('.,;)')
+                    section["doi"] = doi
+                    external_link = get_external_link(doi)
+                    if external_link:
+                        section["external_url"] = external_link
+                    print(f"    ✓ DOI found for section {sec_key}: {doi}")
+                    updated = True
+
+            if updated:
+                save_json(metadata_filepath, metadata)
 
     # ----- END ----- 
 
@@ -526,8 +560,42 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume, metadat
             metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
 
     if not isCalculated:
-        print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...") 
+        print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
         metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
+
+        # ── For non-English journals, extract DOI from each article's first page ──
+        if not isEnglish:
+            ocr_data = load_json(ocr_filepath)
+            entries  = ocr_data.get("entries", [])
+            updated  = False
+
+            for sec_key, section in metadata.get("sections", {}).items():
+                if section.get("type") in {"titlepage", "notes", "intro", "contents"}:
+                    continue
+                first_page = section.get("first_page")
+                if not first_page:
+                    continue
+
+                idx = first_page - 1
+                if idx < 0 or idx >= len(entries):
+                    continue
+
+                ocr_text = entries[idx].get("ocrText", "")
+                if not ocr_text:
+                    continue
+
+                doi_match = re.search(r'\b(10\.\d{4,}/[^\s]+)', ocr_text)
+                if doi_match:
+                    doi = doi_match.group(1).rstrip('.,;)')
+                    section["doi"] = doi
+                    external_link = get_external_link(doi)
+                    if external_link:
+                        section["external_url"] = external_link
+                    print(f"    ✓ DOI found for section {sec_key}: {doi}")
+                    updated = True
+
+            if updated:
+                save_json(metadata_filepath, metadata)
 
     print(f"\nExtracted Metadata for {journal_name}\n")
     return metadata
