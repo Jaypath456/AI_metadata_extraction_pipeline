@@ -559,6 +559,7 @@ def score_articles(candidate: dict, ground_truth: dict) -> tuple[dict, dict]:
             {
                 "gt_key":          m["gt_key"],
                 "title":           m["gt_section"].get("title", ""),
+                "description":     m["gt_section"].get("description", ""), 
                 "doi":             m["gt_section"].get("doi", ""),
                 "best_similarity": m["title_similarity"],
             }
@@ -568,6 +569,7 @@ def score_articles(candidate: dict, ground_truth: dict) -> tuple[dict, dict]:
             {
                 "cand_key": k,
                 "title":    cand_all_articles[k].get("title", "") if k in cand_all_articles else "",
+                "description": cand_all_articles[k].get("description", "") if k in cand_all_articles else "",
                 "doi":      cand_all_articles[k].get("doi", "")   if k in cand_all_articles else "",
             }
             for k in all_phantom_keys

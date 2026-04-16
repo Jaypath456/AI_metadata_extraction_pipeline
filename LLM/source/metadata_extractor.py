@@ -5,7 +5,7 @@ import re
 from thefuzz import fuzz
 
 from .ocr import extract_text 
-from .llm import extract_metadata_fields, is_title_page, is_editor_page
+from .llm import extract_metadata_fields, is_title_page, is_editor_page, is_introduction_page
 from .verifier.verify_volume import verify_volume
 from .verifier.verify_date import verify_date
 from .verifier.verify_title import verify_title
@@ -289,7 +289,7 @@ def _clean_editor_title(raw_title):
         "letter from the editor:", "editor's letter:",
         "editor's note", "editors note", "editors' note",
         "editor note", "from the editor", "letter from the editor",
-        "editor's letter", "preface",
+        "editor's letter",
     ]
     
     raw_title_stripped = raw_title.strip()
@@ -386,7 +386,10 @@ def find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page=1, M
             if "sections" not in metadata:
                 metadata["sections"] = {}
 
-            section_key = str(len(metadata["sections"]) + 1)
+            # section_key = str(len(metadata["sections"]) + 1)
+                        # Use:
+            existing_keys = [int(k) for k in metadata["sections"].keys() if k.isdigit()]
+            section_key = str(max(existing_keys) + 1) if existing_keys else "1"
 
             section = {
                 "title": title,
@@ -416,6 +419,95 @@ def find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page=1, M
 
     return metadata, editor_title, editor_section_data
 
+
+def find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=1, MAX_PAGES=10):
+    """
+    Iterates through pages to find the introduction page of the journal issue.
+    Stops when found or MAX_PAGES is reached.
+
+    Returns:
+        tuple: (metadata dict, intro_title or None, intro_section_data or None)
+    """
+
+    metadata = load_json(metadata_filepath)
+    ocr_data = load_json(ocr_filepath)
+    entries  = ocr_data.get("entries", [])
+
+    # Get journal title from metadata to help LLM recognise "About SDLP" style pages
+    journal_title = metadata.get("title", None)
+
+    start_index = max(0, start_page - 1)
+
+    print(f"\n{'='*60}")
+    print(f"Introduction Page Search")
+    print(f"Pages available: {len(entries)} | Starting from: {start_page} | Max pages: {MAX_PAGES}")
+    print(f"{'='*60}\n")
+
+    intro_title        = None
+    intro_section_data = None
+
+    for i in range(start_index, min(start_index + MAX_PAGES, len(entries))):
+        entry    = entries[i]
+        page_num = i + 1
+
+        ocr_text  = entry.get("ocrText", "")
+        img_path  = entry.get("filePath")
+        file_name = entry.get("fileName", "")
+
+        print(f"--- Page {page_num} ({file_name}) ---")
+
+        if not ocr_text:
+            print(f"    No OCR text. Running OCR on {file_name}...")
+            ocr_text = extract_text(img_path, preprocess=True) if img_path else ""
+
+            if not ocr_text.strip():
+                print(f"    OCR returned empty. Skipping.")
+                continue
+
+            entry["ocrText"] = ocr_text
+
+        result, raw = is_introduction_page(ocr_text, journal_title=journal_title, image_path=img_path)
+
+        print(f"    isIntroductionPage: {result.get('isIntroductionPage')} | title: {result.get('title')}")
+
+        if result.get("isIntroductionPage"):
+            intro_title = result.get("title") or "Introduction"
+
+            if "sections" not in metadata:
+                metadata["sections"] = {}
+
+            # section_key = str(len(metadata["sections"]) + 1)
+                        # Use:
+            existing_keys = [int(k) for k in metadata["sections"].keys() if k.isdigit()]
+            section_key = str(max(existing_keys) + 1) if existing_keys else "1"
+
+            section = {
+                # "title":       intro_title,
+                "description": intro_title,
+                "authors":     [],
+                "first_page":  page_num,
+                "last_page":   page_num,
+                "id":          page_num,
+                "issue":       issue_num,
+                "type":        "comments"
+            }
+
+            metadata["sections"][section_key] = section
+            save_json(metadata_filepath, metadata)
+
+            print(f"\n  Introduction page found at page {page_num}: '{intro_title}'")
+            print(f"  Saved to sections[{section_key}]")
+            intro_section_data = section
+            break
+
+    if not intro_title:
+        print(f"\n  No introduction page found in first {MAX_PAGES} pages.")
+
+    print(f"{'='*60}\n")
+
+    save_json(ocr_filepath, ocr_data)
+
+    return metadata, intro_title, intro_section_data
 
 if __name__ == "__main__":
     import glob

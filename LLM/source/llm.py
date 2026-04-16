@@ -294,7 +294,7 @@ def is_title_page(ocr_text, title, image_path=None):
         "  - May include a university seal or logo\n\n"
         "Answer NO if:\n"
         "  - The journal title is missing\n"
-        "  - Articles are listed WITH PAGE NUMBERS (that's a table of contents, contents, in this article)\n"
+        "  - Articles are listed WITH PAGE NUMBERS (that's a table of contents, contents, in this issue)\n"
         "  - It's the start of an article — even if the journal name appears on the page, if there is an article title, author name, abstract, or body text, it is NOT a title page\n\n"
         "RULES:\n"
         "  - Respond with ONLY YES or NO\n"
@@ -320,7 +320,6 @@ def is_editor_page(ocr_text, image_path=None):
         "  - Editor's Note\n"
         "  - Editors Note\n"
         "  - From the Editor\n"
-        "  - Foreword by editor\n"
         "  - Editor's Letter\n"
         "  - Introductory text signed by an Editor-in-Chief or Managing Editor\n"
         "  - Introductory text signed by an Editor-in-Chief or Managing Editor\n"
@@ -358,6 +357,53 @@ def is_editor_page(ocr_text, image_path=None):
             result["authors"] = []
     except json.JSONDecodeError:
         result = {"isEditorPage": False, "title": None, "authors": []}
+
+    return result, raw
+
+
+def is_introduction_page(ocr_text, journal_title=None, image_path=None):
+    
+    title_hint = f" The journal's full title is '{journal_title}'." if journal_title else ""
+
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        f"TASK: Determine if this is an INTRODUCTION PAGE of a journal issue.{title_hint}\n\n"
+        "An introduction page includes:\n"
+        "  - A page titled 'Introduction' with introductory text about the issue\n"
+        "  - A page titled 'About [Journal Name or Abbreviation]' describing the journal\n"
+        "  - A page titled 'Foreword' or 'Preface' introducing the issue (not signed by an editor)\n"
+        "  - A page that introduces the issue's theme, scope, or content\n\n"
+        "This is NOT an introduction page:\n"
+        "  - An editor's note or letter signed by an editor\n"
+        "  - A table of contents\n"
+        "  - A title page or front cover\n"
+        "  - A list of editorial board members (masthead)\n"
+        "  - The first page of a regular article\n"
+        "  - A small mention or excerpt — it must be a dedicated page\n\n"
+        "RULES:\n"
+        "  - Return ONLY a JSON object with keys: isIntroductionPage, title\n"
+        "  - isIntroductionPage: true or false\n"
+        "  - title: The title of the introduction page (e.g. 'Introduction', 'About SDLP') or null\n"
+        "  - Do NOT wrap in markdown code fences or add any explanation\n"
+        "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT (if introduction page):\n"
+        '{"isIntroductionPage": true, "title": "Introduction"}\n\n'
+        "EXAMPLE OUTPUT (if not introduction page):\n"
+        '{"isIntroductionPage": false, "title": null}\n'
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Is this a dedicated introduction page for a journal issue?\n\n{ocr_text}",
+        image_path=image_path
+    )
+
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError:
+        result = {"isIntroductionPage": False, "title": None}
 
     return result, raw
 

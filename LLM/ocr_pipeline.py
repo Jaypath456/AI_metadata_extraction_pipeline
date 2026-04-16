@@ -12,7 +12,7 @@ if __name__ == "__main__":
     from source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
     from source.find_page_offset import get_page_offset_from_split
     from source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
-    from source.metadata_extractor import extract_metadata, find_title_page, find_editor_page
+    from source.metadata_extractor import extract_metadata, find_title_page, find_editor_page, find_introduction_page
     from source.scan_articles import scan_articles
     from source.toc_checker import check_toc, check_toc_split_pages
     from source.llm import model_name, is_title_page, extract_page_issue_number
@@ -26,7 +26,7 @@ else:
     from .source.article_extractor import process_articles, extract_toc_articles_entries, process_articles_toc, extract_toc_articles_entries_sequence
     from .source.find_page_offset import get_page_offset_from_split
     from .source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
-    from .source.metadata_extractor import extract_metadata, find_title_page, find_editor_page
+    from .source.metadata_extractor import extract_metadata, find_title_page, find_editor_page, find_introduction_page
     from .source.scan_articles import scan_articles
     from .source.toc_checker import check_toc, check_toc_split_pages
     from .source.llm import model_name, is_title_page, extract_page_issue_number
@@ -59,6 +59,7 @@ def initiate_temp_files(base_folder):
     metadata_fp = create_metadata_json(base_folder) 
 
     return ocr_fp, metadata_fp 
+
 
 def has_toc(toc_pages) -> bool:
     return toc_pages if toc_pages else []
@@ -153,6 +154,42 @@ def get_toc_page_scan_count(split_pages, base_folder):
     return count, isStrict
 
 
+def _deduplicate_editor_in_sections(metadata, editor_title, save_path=None):
+    """
+    Removes any non-typed editor-like section that duplicates
+    the properly saved editor section (type=notes).
+    """
+    if not editor_title:
+        return metadata
+
+    EDITOR_PREFIXES = [
+        "editor's note", "editors note", "editors' note",
+        "editor note", "from the editor", "letter from the editor",
+        "editor's letter",
+    ]
+
+    sections = metadata.get("sections", {})
+    keys_to_remove = []
+
+    for key, sec in sections.items():
+        if sec.get("type") == "notes":
+            continue  # keep the properly typed one
+
+        sec_title = (sec.get("title") or sec.get("description") or "").lower().strip()
+        is_editor_like = any(p in sec_title for p in EDITOR_PREFIXES)
+
+        if is_editor_like:
+            keys_to_remove.append(key)
+            print(f"  Removed duplicate editor section at key {key}: '{sec.get('title')}'")
+
+    for key in keys_to_remove:
+        del metadata["sections"][key]
+
+    if keys_to_remove and save_path:
+        save_json(save_path, metadata)
+
+    return metadata
+
 
 def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath):
 
@@ -185,6 +222,9 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
     # Find Editor Note 
     metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, toc_page_scan_count)
+
+    # Introduction Page 
+    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page, toc_page_scan_count)
 
     toc_pages = None
 
@@ -222,10 +262,79 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
             # metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key)
             metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section)
             isCalculated = True 
+            
+            # scanning remaining articles 
+
+            # ── Find first non-editor article to determine gap ──
+            EDITOR_PREFIXES = [
+                "editor's note", "editors note", "editors' note",
+                "editor note", "from the editor", "letter from the editor",
+                "editor's letter",
+            ]
+
+            def is_editor_article(article):
+                title = (article.get("title") or "").lower().strip()
+                return any(p in title for p in EDITOR_PREFIXES)
+
+            first_real_article = next(
+                (a for a in articles if not is_editor_article(a)),
+                None
+            )
+
+            if first_real_article:
+                first_article_file_page = first_real_article["page"] + page_offset
+                gap_start = toc_page_scan_count + 1
+                gap_end   = first_article_file_page - 1
+
+                if gap_end >= gap_start:
+                    print(f"\n\n  ── Gap scan: checking pages {gap_start}→{gap_end} for editor/intro ──\n\n")
+                    gap_pages = gap_end - gap_start + 1
+
+                    if not editor_section:
+                        metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num,start_page=gap_start, MAX_PAGES=gap_pages)
+                        if editor_section:
+                            metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
+
+                    if not intro_section_data:
+                        metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
     
     if not isCalculated:
         print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
         scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)  
+
+        # ── Gap scan: find first real article from saved sections ──
+        sections = metadata.get("sections", {}) if metadata else {}
+
+        EDITOR_PREFIXES = [
+            "editor's note", "editors note", "editors' note",
+            "editor note", "from the editor", "letter from the editor",
+            "editor's letter", "foreword", "preface",
+        ]
+
+        first_real_page = None
+        for sec in sorted(sections.values(), key=lambda s: s.get("first_page", 9999)):
+            sec_type  = sec.get("type", "")
+            sec_title = (sec.get("title") or "").lower().strip()
+            is_editor = any(p in sec_title for p in EDITOR_PREFIXES) or sec_type == "notes"
+            if not is_editor and sec.get("first_page"):
+                first_real_page = sec["first_page"]
+                break
+
+        if first_real_page:
+            gap_start = toc_page_scan_count + 1
+            gap_end   = first_real_page - 1
+
+            if gap_end >= gap_start:
+                print(f"\n\n  ── Gap scan: checking pages {gap_start}→{gap_end} for editor/intro ──\n\n") 
+                gap_pages = gap_end - gap_start + 1
+
+                if not editor_section:
+                    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
+                    if editor_section:
+                        metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
+
+                if not intro_section_data:
+                    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
 
 
     # ----- END ----- 
@@ -258,39 +367,44 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
 
     issue_key    = str(issue_num)
     editor_section = None
+    intro_section_data = None
 
-    if isScanPages:
+    MAX_META_PAGES = max(page_offset, 1) 
+
+    # if isScanPages:
         # ── Full scan: metadata, title page, editor page ──
-        MAX_META_PAGES = max(page_offset, 1) 
-        metadata = extract_metadata(ocr_filepath, metadata_filepath, MAX_META_PAGES, volume, issue_num, start_page)
+    MAX_META_PAGES = max(page_offset, 1) 
+    metadata = extract_metadata(ocr_filepath, metadata_filepath, MAX_META_PAGES, volume, issue_num, start_page)
 
-        if str(issue_num) == '1':
-            title    = metadata.get("title", "")
-            metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num)
+    if(str(issue_num) == '1' or int(issue_num) == 1): 
+        title    = metadata.get("title", "")
+        metadata = find_title_page(start_page - 1, metadata_filepath, ocr_filepath, title, issue_num)
 
-        metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, MAX_META_PAGES)
-    else:
-        # ── Skip heavy scans — load existing metadata and reuse date ──
-        print(f"  Skipping metadata/editor scan for Issue {issue_num} (isScanPages=False)")
-        metadata = load_json(metadata_filepath)
+    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page, MAX_META_PAGES)
 
-        if metadata:
-            # Add issue number to the issue list if not already there
-            if "issue" not in metadata:
-                metadata["issue"] = []
-            if issue_key not in metadata["issue"]:
-                metadata["issue"].append(issue_key)
+    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page, MAX_META_PAGES)
+    # else:
+    #     # ── Skip heavy scans — load existing metadata and reuse date ──
+    #     print(f"  Skipping metadata/editor scan for Issue {issue_num} (isScanPages=False)")
+    #     metadata = load_json(metadata_filepath)
 
-            # Set date for this issue
-            if "issue_date" not in metadata:
-                metadata["issue_date"] = {}
-            if prev_date:
-                metadata["issue_date"][issue_key] = prev_date
-                print(f"  Using date from previous issue: {prev_date}")
+    #     if metadata:
+    #         # Add issue number to the issue list if not already there
+    #         if "issue" not in metadata:
+    #             metadata["issue"] = []
+    #         if issue_key not in metadata["issue"]:
+    #             metadata["issue"].append(issue_key)
 
-            # Save immediately
-            with open(metadata_filepath, "w", encoding="utf-8") as f:
-                json.dump(metadata, f, indent=4, ensure_ascii=False)
+    #         # Set date for this issue
+    #         if "issue_date" not in metadata:
+    #             metadata["issue_date"] = {}
+    #         if prev_date:
+    #             metadata["issue_date"][issue_key] = prev_date
+    #             print(f"  Using date from previous issue: {prev_date}")
+
+    #         # Save immediately
+    #         with open(metadata_filepath, "w", encoding="utf-8") as f:
+    #             json.dump(metadata, f, indent=4, ensure_ascii=False)
 
     # Store TOC pages in metadata
     if "TOC" not in metadata:
@@ -311,12 +425,82 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
         metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section)
         isCalculated = True
 
+        # scanning remaining articles 
+
+            # ── Find first non-editor article to determine gap ──
+        EDITOR_PREFIXES = [
+            "editor's note", "editors note", "editors' note",
+            "editor note", "from the editor", "letter from the editor",
+            "editor's letter",
+        ]
+
+        def is_editor_article(article):
+            title = (article.get("title") or "").lower().strip()
+            return any(p in title for p in EDITOR_PREFIXES)
+
+        first_real_article = next(
+            (a for a in articles if not is_editor_article(a)),
+            None
+        )
+
+        if first_real_article:
+            first_article_file_page = first_real_article["page"] + page_offset
+            gap_start = MAX_META_PAGES + 1
+            gap_end   = first_article_file_page - 1
+
+            if gap_end >= gap_start:
+                print(f"\n\n  ── Gap scan: checking pages {gap_start}→{gap_end} for editor/intro ──\n\n")
+                gap_pages = gap_end - gap_start + 1
+
+                if not editor_section:
+                    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num,start_page=gap_start, MAX_PAGES=gap_pages)
+                    if editor_section:
+                        metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
+
+                if not intro_section_data:
+                    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
+
     if not isCalculated:
         print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
         scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
 
+        # ── Gap scan: find first real article from saved sections ──
+        sections = metadata.get("sections", {}) if metadata else {}
+
+        EDITOR_PREFIXES = [
+            "editor's note", "editors note", "editors' note",
+            "editor note", "from the editor", "letter from the editor",
+            "editor's letter", "foreword", "preface",
+        ]
+
+        first_real_page = None
+        for sec in sorted(sections.values(), key=lambda s: s.get("first_page", 9999)):
+            sec_type  = sec.get("type", "")
+            sec_title = (sec.get("title") or "").lower().strip()
+            is_editor = any(p in sec_title for p in EDITOR_PREFIXES) or sec_type == "notes"
+            if not is_editor and sec.get("first_page"):
+                first_real_page = sec["first_page"]
+                break
+
+        if first_real_page:
+            gap_start = MAX_META_PAGES + 1
+            gap_end   = first_real_page - 1
+
+            if gap_end >= gap_start:
+                print(f"\n\n  ── Gap scan: checking pages {gap_start}→{gap_end} for editor/intro ──\n\n") 
+                gap_pages = gap_end - gap_start + 1
+
+                if not editor_section:
+                    metadata, editor_title, editor_section = find_editor_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
+                    if editor_section:
+                        metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
+
+                if not intro_section_data:
+                    metadata, intro_title, intro_section_data = find_introduction_page(metadata_filepath, ocr_filepath, issue_num, start_page=gap_start, MAX_PAGES=gap_pages)
+
     print(f"\nExtracted Metadata for {journal_name}\n")
     return metadata
+
 
 def _build_splits_from_toc(toc_results, issue_list, split_pages):
     issue_toc_starts = []

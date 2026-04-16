@@ -212,11 +212,28 @@ if __name__ == "__main__":
         description="Evaluation Score Script",
         epilog="""
 Examples:
-  python evaluation.py Output/ajil0120no1.yml
-  python evaluation.py Output/ecomflr0022no5-6.yml
+  python evaluation.py                     # Runs for all .yml files in Output/
+  python evaluation.py Output/ajil0120no1.yml  # Runs for a specific file
         """
     )
-    parser.add_argument("output_yml", help="Path to Output/<name>.yml")
+    # Make the argument optional by setting nargs="?" and default=None
+    parser.add_argument("output_yml", nargs="?", default=None, help="Path to Output/<name>.yml (Leave blank to run all in Output/)")
     args = parser.parse_args()
 
-    evaluationScore(args.output_yml)
+    if args.output_yml:
+        # Run for the single file provided
+        evaluationScore(args.output_yml)
+    else:
+        # No file provided, loop through the Output folder
+        output_dir = Path("Output")
+        if not output_dir.exists():
+            print(f"Error: The directory '{output_dir}' does not exist.")
+        else:
+            yml_files = list(output_dir.glob("*.yml"))
+            if not yml_files:
+                print(f"No '.yml' files found in the '{output_dir}' directory.")
+            else:
+                print(f"Found {len(yml_files)} files. Starting batch evaluation...\n")
+                for yml_file in yml_files:
+                    print(f"Evaluating: {yml_file}")
+                    evaluationScore(str(yml_file))
