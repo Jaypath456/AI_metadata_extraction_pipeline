@@ -15,7 +15,7 @@ if __name__ == "__main__":
     from source.metadata_extractor import extract_metadata, find_title_page, find_editor_page, find_introduction_page
     from source.scan_articles import scan_articles
     from source.toc_checker import check_toc, check_toc_split_pages
-    from source.llm import model_name, is_title_page, extract_page_issue_number
+    from source.llm import model_name, is_title_page, extract_page_issue_number, is_english_journal, is_english_toc_page
     from source.toc_extractor import get_toc_pages, extract_toc_articles
     from source.ocr import save_logs, set_journal, extract_text
     from source.split_issue_pages import SplitIssueCount
@@ -29,7 +29,7 @@ else:
     from .source.metadata_extractor import extract_metadata, find_title_page, find_editor_page, find_introduction_page
     from .source.scan_articles import scan_articles
     from .source.toc_checker import check_toc, check_toc_split_pages
-    from .source.llm import model_name, is_title_page, extract_page_issue_number
+    from .source.llm import model_name, is_title_page, extract_page_issue_number, is_english_journal, is_english_toc_page
     from .source.toc_extractor import get_toc_pages, extract_toc_articles
     from .source.ocr import save_logs, set_journal, extract_text
     from .source.split_issue_pages import SplitIssueCount
@@ -191,7 +191,58 @@ def _deduplicate_editor_in_sections(metadata, editor_title, save_path=None):
     return metadata
 
 
-def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath):
+def filter_english_toc_pages(toc_pages, ocr_filepath):
+    """
+    For non-English journals — checks each TOC page and returns
+    English TOC pages if any exist, otherwise returns all TOC pages.
+
+    Args:
+        toc_pages: list of page numbers identified as TOC
+        ocr_filepath: path to ocrData JSON
+
+    Returns:
+        list of page numbers (English TOC pages, or all if none are English)
+    """
+    if not toc_pages:
+        return toc_pages
+
+    ocr_data = load_json(ocr_filepath)
+    entries  = ocr_data.get("entries", [])
+
+    english_toc_pages = []
+
+    print(f"\n  Checking TOC pages for English content: {toc_pages}")
+
+    for page_num in toc_pages:
+        idx = page_num - 1
+        if idx < 0 or idx >= len(entries):
+            continue
+
+        entry    = entries[idx]
+        ocr_text = entry.get("ocrText", "")
+        img_path = entry.get("filePath")
+
+        if not ocr_text:
+            ocr_text = extract_text(img_path, preprocess=True) if img_path else ""
+            if ocr_text.strip():
+                entry["ocrText"] = ocr_text
+
+        is_eng, raw = is_english_toc_page(ocr_text, image_path=img_path)
+        print(f"    Page {page_num} — isEnglishTOC: {is_eng} | raw: {raw.strip()}")
+
+        if is_eng:
+            english_toc_pages.append(page_num)
+
+    save_json(ocr_filepath, ocr_data)
+
+    if english_toc_pages:
+        print(f"  ✓ Found English TOC pages: {english_toc_pages}")
+        return english_toc_pages
+    else:
+        print(f"  No English TOC found — using all TOC pages: {toc_pages}")
+        return toc_pages
+
+def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_filepath, ocr_filepath, isEnglish = True):
 
     print(f"OCR pipeline Articles Metadata --- Received base_folder: {base_folder}") 
 
@@ -237,6 +288,10 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
         # Get Page who has ToC: If not then return None 
         toc_pages = get_toc_pages(toc_results) 
+
+        # ── For non-English journals, prefer English TOC if available ──
+        if not isEnglish and toc_pages:
+            toc_pages = filter_english_toc_pages(toc_pages, ocr_filepath)
 
     # Return in metadata if we have table of content
     issue_key = str(split_pages["issue"])  # ← use split_pages issue, not issue_list[0]
@@ -300,9 +355,48 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
     
     if not isCalculated:
         print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
-        scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)  
+        metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)  
+
+        # ── Check for TOC if not already found ──
+        if not has_toc(toc_pages) and toc_page_scan_count != 0:
+            print(f"\n  Re-checking for TOC after scan...")
+            toc_results_retry = check_toc(ocr_filepath, base_folder, split_pages, toc_page_scan_count, isStrict)
+            toc_pages_retry   = get_toc_pages(toc_results_retry)
+
+            if not isEnglish and toc_pages_retry:
+                toc_pages_retry = filter_english_toc_pages(toc_pages_retry, ocr_filepath)
+
+            if toc_pages_retry:
+                print(f"  ✓ TOC found on retry: {toc_pages_retry}")
+                metadata["TOC"][issue_key] = has_toc(toc_pages_retry)
+
+                # ── Extract articles from English TOC and replace scan_articles results ──
+                articles_retry = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages_retry, base_folder)
+
+                if articles_retry:
+                    print(f"  ✓ Re-processing articles from English TOC — replacing scan_articles results")
+
+                    # Clear existing scan_articles sections (keep only non-article sections)
+                    STRUCTURAL_TYPES = {"titlepage", "notes", "intro", "contents", "comments"}
+                    existing_sections = metadata.get("sections", {})
+                    metadata["sections"] = {
+                        k: v for k, v in existing_sections.items()
+                        if v.get("type") in STRUCTURAL_TYPES
+                    }
+                    metadata["pages"] = []
+                    save_json(metadata_filepath, metadata)
+
+                    metadata = process_articles_toc(
+                        articles_retry, page_offset, end_page,
+                        ocr_filepath, metadata_filepath, issue_key, editor_section
+                    )
+                    print(f"  ✓ Articles replaced with English TOC results")
+                else:
+                    print(f"  ✗ No articles extracted from retry TOC — keeping scan_articles results")
+                    save_json(metadata_filepath, metadata)
 
         # ── Gap scan: find first real article from saved sections ──
+        metadata = load_json(metadata_filepath)   # ← reload to get latest state
         sections = metadata.get("sections", {}) if metadata else {}
 
         EDITOR_PREFIXES = [
@@ -346,7 +440,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
 
 def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
-                             metadata_filepath, ocr_filepath,
+                             metadata_filepath, ocr_filepath, isEnglish=True,
                              isScanPages=True, prev_date=None):
     """
     Process a single issue when we already know its TOC page(s).
@@ -365,9 +459,11 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
         page_offset = get_page_offset_from_split(split_pages)
     print(f"  Page offset: {page_offset}")
 
-    issue_key    = str(issue_num)
-    editor_section = None
+    issue_key          = str(issue_num)
+    editor_section     = None
+    editor_title       = None        
     intro_section_data = None
+    intro_title        = None        
 
     MAX_META_PAGES = max(page_offset, 1) 
 
@@ -416,6 +512,10 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
 
     isCalculated = False
 
+    # ── For non-English journals, prefer English TOC if available ──
+    if not isEnglish and toc_pages:
+        toc_pages = filter_english_toc_pages(toc_pages, ocr_filepath)
+
     print(f"  TOC found on page(s): {toc_pages}")
     articles = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages, base_folder)
     print("  Extracted Articles from TOC:")
@@ -462,9 +562,48 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume,
 
     if not isCalculated:
         print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
-        scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
+        metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
+
+        # ── Check for TOC if not already found ──
+        if not has_toc(toc_pages):
+            print(f"\n  Re-checking for TOC after scan...")
+            toc_scan_count, isStrict = get_toc_page_scan_count(split_pages, base_folder)
+
+            if toc_scan_count != 0:
+                toc_results_retry = check_toc(ocr_filepath, base_folder, split_pages, toc_scan_count, isStrict)
+                toc_pages_retry   = get_toc_pages(toc_results_retry)
+
+                if not isEnglish and toc_pages_retry:
+                    toc_pages_retry = filter_english_toc_pages(toc_pages_retry, ocr_filepath)
+
+                if toc_pages_retry:
+                    print(f"  ✓ TOC found on retry: {toc_pages_retry}")
+                    metadata["TOC"][issue_key] = has_toc(toc_pages_retry)
+
+                    articles_retry = extract_toc_articles_entries_sequence(ocr_filepath, toc_pages_retry, base_folder)
+
+                    if articles_retry:
+                        print(f"  ✓ Re-processing articles from English TOC — replacing scan_articles results")
+                        STRUCTURAL_TYPES = {"titlepage", "notes", "intro", "contents", "comments"}
+                        existing_sections = metadata.get("sections", {})
+                        metadata["sections"] = {
+                            k: v for k, v in existing_sections.items()
+                            if v.get("type") in STRUCTURAL_TYPES
+                        }
+                        metadata["pages"] = []
+                        save_json(metadata_filepath, metadata)
+
+                        metadata = process_articles_toc(
+                            articles_retry, page_offset, end_page,
+                            ocr_filepath, metadata_filepath, issue_key, editor_section
+                        )
+                        print(f"  ✓ Articles replaced with English TOC results")
+                    else:
+                        print(f"  ✗ No articles extracted from retry TOC — keeping scan_articles results")
+                        save_json(metadata_filepath, metadata)
 
         # ── Gap scan: find first real article from saved sections ──
+        metadata = load_json(metadata_filepath)   # ← reload to get latest state
         sections = metadata.get("sections", {}) if metadata else {}
 
         EDITOR_PREFIXES = [
@@ -537,7 +676,7 @@ def _build_splits_from_toc(toc_results, issue_list, split_pages):
     return new_splits
 
 
-def ocr_pipeline_articles_metadata_no_split(base_folder, split_pages, issue, volume, metadata_filepath, ocr_filepath):
+def ocr_pipeline_articles_metadata_no_split(base_folder, split_pages, issue, volume, metadata_filepath, ocr_filepath, isEnglish = True):
 
     print(f"OCR pipeline Articles Metadata NO SPLIT --- Received base_folder: {base_folder}")
 
@@ -592,13 +731,13 @@ def ocr_pipeline_articles_metadata_no_split(base_folder, split_pages, issue, vol
             isScanPages = is_first_issue
             metadata = _process_issue_with_toc(
                 base_folder, sp, toc_pages_for_issue, volume,
-                metadata_filepath, ocr_filepath,
+                metadata_filepath, ocr_filepath, isEnglish,
                 isScanPages=isScanPages,
                 prev_date=prev_date
             )
         else:
             print(f"\n  ⚠ No TOC for Issue {iss_key} — using ocr_pipeline_articles_metadata")
-            metadata = ocr_pipeline_articles_metadata(base_folder, sp, volume, metadata_filepath, ocr_filepath)
+            metadata = ocr_pipeline_articles_metadata(base_folder, sp, volume, metadata_filepath, ocr_filepath, isEnglish)
 
         # Carry date forward to next issue
         if metadata:
@@ -725,6 +864,99 @@ def _fallback_find_boundary_and_process(base_folder, split_pages, issue_list, pa
 
     return new_split_Pages
 
+def check_is_english(ocr_filepath, start_page=1, max_pages=5):
+    """
+    Scans up to max_pages to determine if journal is in English.
+    Returns True if majority of scanned pages are English.
+    """
+    ocr_data = load_json(ocr_filepath)
+    entries  = ocr_data.get("entries", [])
+
+    start_index = max(0, start_page - 1)
+    english_count = 0
+    scanned = 0
+
+    for i in range(start_index, min(start_index + max_pages, len(entries))):
+        entry     = entries[i]
+        ocr_text  = entry.get("ocrText", "")
+        img_path  = entry.get("filePath")
+        file_name = entry.get("fileName", "")
+
+        if not ocr_text:
+            ocr_text = extract_text(img_path, preprocess=True) if img_path else ""
+            if ocr_text.strip():
+                entry["ocrText"] = ocr_text
+            else:
+                continue
+
+        is_english, raw = is_english_journal(ocr_text, image_path=img_path)
+        print(f"  Page {i + 1} ({file_name}) — isEnglish: {is_english} | raw: {raw.strip()}")
+
+        if is_english:
+            english_count += 1
+        scanned += 1
+
+    save_json(ocr_filepath, ocr_data)
+
+    if scanned == 0:
+        print("  Could not determine language — defaulting to English")
+        return True
+
+    is_english_journal_result = (english_count / scanned) >= 0.5
+    print(f"  Language check: {english_count}/{scanned} pages English → isEnglish={is_english_journal_result}")
+    return is_english_journal_result
+
+def check_all_journals_language(input_folder="../Input", max_pages=3):
+    """
+    Loops through all journal folders in input_folder,
+    runs check_is_english on each, and prints a summary.
+    """
+    if not os.path.exists(input_folder):
+        print(f"Input folder not found: {input_folder}")
+        return
+
+    journal_folders = [
+        f for f in os.listdir(input_folder)
+        if os.path.isdir(os.path.join(input_folder, f))
+    ]
+    journal_folders.sort()
+
+    print(f"\nFound {len(journal_folders)} journal(s) in {input_folder}\n")
+
+    results = {}
+
+    for journal_name in journal_folders:
+        base_folder = os.path.join(input_folder, journal_name)
+        print(f"\n{'='*50}")
+        print(f"Checking: {journal_name}")
+        print(f"{'='*50}")
+
+        try:
+            ocr_filepath, _ = initiate_temp_files(base_folder)
+            isEnglish = check_is_english(ocr_filepath, start_page=1, max_pages=max_pages)
+            results[journal_name] = isEnglish
+        except Exception as e:
+            print(f"  ✗ Error: {e}")
+            results[journal_name] = None
+
+    # ── Summary ──
+    print(f"\n\n{'='*50}")
+    print(f"LANGUAGE CHECK SUMMARY")
+    print(f"{'='*50}")
+    print(f"{'Journal':<40} {'English'}")
+    print(f"{'-'*50}")
+    for journal, is_eng in results.items():
+        status = "✓ YES" if is_eng else ("✗ NO" if is_eng is False else "? ERROR")
+        print(f"{journal:<40} {status}")
+
+    english_count     = sum(1 for v in results.values() if v is True)
+    non_english_count = sum(1 for v in results.values() if v is False)
+    error_count       = sum(1 for v in results.values() if v is None)
+
+    print(f"\n  Total: {len(results)} | English: {english_count} | Non-English: {non_english_count} | Errors: {error_count}")
+
+    return results
+
 
 def ocr_pipeline_entry_point(base_folder, Issue = [], volume=None):  
 
@@ -747,14 +979,18 @@ def ocr_pipeline_entry_point(base_folder, Issue = [], volume=None):
     # Initialize temp files and get their paths: 
     ocr_filepath, metadata_filepath = initiate_temp_files(base_folder)
 
+    print(f"\n\nChecking Language:\n")
+    isEnglish = check_is_english(ocr_filepath, start_page=split_Pages[0]["start_page"], max_pages=3) 
+    print(f"Is English: {isEnglish} \n\n")
+
 
     if(isDuplicate):
         print("\n\n\nDuplicate boundrioes detected\n\n\n")
-        metadata = ocr_pipeline_articles_metadata_no_split(base_folder, split_Pages[0], Issue, volume, metadata_filepath, ocr_filepath)
+        metadata = ocr_pipeline_articles_metadata_no_split(base_folder, split_Pages[0], Issue, volume, metadata_filepath, ocr_filepath, isEnglish)
     else:     
         print("\n\n\nIdeal Pipeline: No duplicate boundaries detected, processing each issue split separately\n\n\n")
         for split_page in split_Pages:
-            metadata = ocr_pipeline_articles_metadata(base_folder, split_page, volume, metadata_filepath, ocr_filepath)   
+            metadata = ocr_pipeline_articles_metadata(base_folder, split_page, volume, metadata_filepath, ocr_filepath, isEnglish)   
 
     # ── Update title from structure.yml after all issues processed ── 
     update_title_from_structure(base_folder, metadata_filepath) 
@@ -938,75 +1174,46 @@ def run_all_journals(data_folder="Input"):
 #     print(f'BRAN Response: {llm_result_2}') 
 
 
+if __name__ == "__main__":
+    check_all_journals_language()
 
-if __name__ == "__main__": 
+# if __name__ == "__main__": 
 
-    # Is_This_TOC_HARD_Check() 
+#     parser = argparse.ArgumentParser(description="JournalIndexing OCR Pipeline")
+#     parser.add_argument(
+#         "journal",
+#         nargs="?",
+#         default="all",
+#         help='Journal folder name or path (e.g. "ajil0120no1") or "all" to run all'
+#     )
+#     parser.add_argument(
+#         "--issue",
+#         nargs="+",
+#         default=None,
+#         help='Issue number(s) e.g. --issue 1 or --issue 1 2 3'
+#     )
+#     parser.add_argument(
+#         "--volume",
+#         default=None,
+#         help='Volume number e.g. --volume 71'
+#     )
 
+#     args = parser.parse_args()
 
-    # # # Testing code for running the OCR pipeline: 
-    # # run_ocr_pipeline("Input/ajil0120no1") 
+#     if args.journal == "all":
+#         run_all_journals("../Input") 
+#     else:
+#         journal_path = args.journal.rstrip("/")
+#         if not os.path.exists(os.path.join(journal_path, "png")):
+#             journal_path = os.path.join("../Input", os.path.basename(journal_path))
 
-    # # All journals: 
-    # run_all_journals("Input") 
+#         issue_list = [int(i) for i in args.issue] if args.issue else [1]
+#         volume = int(args.volume) if args.volume else None 
 
-    # parser = argparse.ArgumentParser(description="JournalIndexing OCR Pipeline")
-    # parser.add_argument(
-    #     "journal",
-    #     nargs="?",
-    #     default="all",
-    #     help='Journal folder name or path (e.g. "ajil0120no1" or "Input/ajil0120no1") or "all" to run all'
-    # )
+#         print(f"  Running with issues: {issue_list}") 
+#         print(f"  Running with volume: {volume}") 
 
-    # args = parser.parse_args()
-
-    # if args.journal == "all": 
-    #     run_all_journals("../Input")
-    # else:
-    #     journal_path = args.journal.rstrip("/")
-    #     # Support: "ajil0120no1", "Input/ajil0120no1", "../Input/ajil0120no1"
-    #     if not os.path.exists(os.path.join(journal_path, "png")):
-    #         # Try prepending ../Input/ if path doesn't work directly
-    #         journal_path = os.path.join("../Input", os.path.basename(journal_path))
-    #     run_ocr_pipeline(journal_path)
-
-
-
-    parser = argparse.ArgumentParser(description="JournalIndexing OCR Pipeline")
-    parser.add_argument(
-        "journal",
-        nargs="?",
-        default="all",
-        help='Journal folder name or path (e.g. "ajil0120no1") or "all" to run all'
-    )
-    parser.add_argument(
-        "--issue",
-        nargs="+",
-        default=None,
-        help='Issue number(s) e.g. --issue 1 or --issue 1 2 3'
-    )
-    parser.add_argument(
-        "--volume",
-        default=None,
-        help='Volume number e.g. --volume 71'
-    )
-
-    args = parser.parse_args()
-
-    if args.journal == "all":
-        run_all_journals("../Input") 
-    else:
-        journal_path = args.journal.rstrip("/")
-        if not os.path.exists(os.path.join(journal_path, "png")):
-            journal_path = os.path.join("../Input", os.path.basename(journal_path))
-
-        issue_list = [int(i) for i in args.issue] if args.issue else [1]
-        volume = int(args.volume) if args.volume else None 
-
-        print(f"  Running with issues: {issue_list}") 
-        print(f"  Running with volume: {volume}") 
-
-    ocr_pipeline_entry_point(journal_path, Issue=issue_list, volume=volume) 
+#     ocr_pipeline_entry_point(journal_path, Issue=issue_list, volume=volume) 
 
 
 # python3 ocr_pipeline.py ../Input/anuaiclaw --issue 4

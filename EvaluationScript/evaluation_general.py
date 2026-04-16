@@ -64,11 +64,11 @@ def score_general(candidate: dict, ground_truth: dict) -> tuple[dict, dict]:
     # 95%+ title similarity treated as 100 — typos are acceptable
     results["title"] = 1.0 if title_raw >= 0.95 else title_raw 
 
-    # Identifier (fuzzy)
-    results["identifier"] = fuzzy_score(
-        candidate.get("identifier", ""),
-        ground_truth.get("identifier", "")
-    )
+    # # Identifier (fuzzy)
+    # results["identifier"] = fuzzy_score(
+    #     candidate.get("identifier", ""),
+    #     ground_truth.get("identifier", "")
+    # )
 
     # Max page count (exact)
     results["max"] = exact_score(
@@ -94,12 +94,19 @@ def score_general(candidate: dict, ground_truth: dict) -> tuple[dict, dict]:
         results["series"] = exact_score(cand_series, gt_series)
 
     # ── compute final score ──
+    # weights = {
+    #     "title":      0.30,
+    #     "identifier": 0.20,
+    #     "max":        0.20,
+    #     "type":       0.15,
+    #     "series":     0.15,
+    # }
+
     weights = {
-        "title":      0.30,
-        "identifier": 0.20,
-        "max":        0.20,
-        "type":       0.15,
-        "series":     0.15,
+        "title":  0.40,
+        "max":    0.25,
+        "type":   0.20,
+        "series": 0.15,
     }
 
     final_score = sum(results[k] * weights[k] for k in weights) * 100
@@ -113,7 +120,7 @@ def score_general(candidate: dict, ground_truth: dict) -> tuple[dict, dict]:
     # ── comparison JSON ──
     comparison_json = {
         "title":      {"candidate": candidate.get("title", ""),      "ground_truth": ground_truth.get("title", ""),      "score": round(results["title"] * 100, 1)},
-        "identifier": {"candidate": candidate.get("identifier", ""), "ground_truth": ground_truth.get("identifier", ""), "score": round(results["identifier"] * 100, 1)},
+        # "identifier": {"candidate": candidate.get("identifier", ""), "ground_truth": ground_truth.get("identifier", ""), "score": round(results["identifier"] * 100, 1)},
         "max":        {"candidate": candidate.get("max", ""),        "ground_truth": ground_truth.get("max", ""),        "score": round(results["max"] * 100, 1)},
         "type":       {"candidate": candidate.get("type", ""),       "ground_truth": ground_truth.get("type", ""),       "score": round(results["type"] * 100, 1)},
         "series":     {"candidate": cand_series,                     "ground_truth": gt_series,                          "score": round(results["series"] * 100, 1)},

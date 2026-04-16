@@ -225,6 +225,64 @@ def _call_llm(system_prompt, user_content, image_path=None):
 #         "  - id: The full article title including author name if present\n"
 #         "  - page: The page number associated with that entry\n\n"
 
+
+
+def is_english_journal(ocr_text, image_path=None):
+    """
+    Determines if the journal content is in English.
+    Returns (bool, raw_response)
+    """
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than YES or NO will crash the pipeline.\n\n"
+        "You will receive OCR text and optionally an image of a journal page.\n\n"
+        "TASK: Is the primary language of this journal page ENGLISH?\n\n"
+        "Answer YES if:\n"
+        "  - The main body text is written in English\n"
+        "  - Most headings, titles and content are in English\n\n"
+        "Answer NO if:\n"
+        "  - The main body text is in another language (e.g. French, Spanish, Romanian, Arabic)\n"
+        "  - Only minor elements like author names or citations are in English\n\n"
+        "RULES:\n"
+        "  - Respond with ONLY YES or NO\n"
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Is the primary language of this page English?\n\n{ocr_text}",
+        image_path=image_path
+    )
+
+    return raw.strip().upper().startswith("YES"), raw
+
+def is_english_toc_page(ocr_text, image_path=None):
+    """
+    Determines if a TOC page is in English.
+    Returns (bool, raw)
+    """
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than YES or NO will crash the pipeline.\n\n"
+        "TASK: Is this TABLE OF CONTENTS page written in ENGLISH?\n\n"
+        "Answer YES if:\n"
+        "  - The article titles listed are in English\n"
+        "  - The TOC headings/labels are in English\n\n"
+        "Answer NO if:\n"
+        "  - The article titles are in another language\n"
+        "  - Only page numbers or author names are in English\n\n"
+        "RULES:\n"
+        "  - Respond with ONLY YES or NO\n"
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Is this TOC page in English?\n\n{ocr_text}",
+        image_path=image_path
+    )
+
+    return raw.strip().upper().startswith("YES"), raw
+
+
 def get_toc_articles(ocr_text, image_path=None):
     """
     Extract all articles from TOC with title, authors and page number.
