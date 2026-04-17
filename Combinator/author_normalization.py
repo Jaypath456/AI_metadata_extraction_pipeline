@@ -104,11 +104,11 @@ SUFFIX_TOKENS = frozenset({
     "jr", "sr", "ii", "iii", "iv", "v", "vi", "esq", "phd", "md", "jd"
 })
 
-SCRIPT_DIR       = Path(__file__).resolve().parent
+SCRIPT_DIR          = Path(__file__).resolve().parent
 DEFAULT_AUTHORS_CSV = SCRIPT_DIR / "authors_data.csv"
-DEFAULT_DB_TABLE = "authors"
-DEFAULT_DB_COLUMN = "author"
-OUTPUT_DIR       = SCRIPT_DIR / "results_normalized_authors"
+DEFAULT_DB_TABLE    = "authors"
+DEFAULT_DB_COLUMN   = "author"
+OUTPUT_DIR          = SCRIPT_DIR / "results_normalized_authors"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -120,12 +120,85 @@ def _is_suffix(token: str) -> bool:
     return token.lower().rstrip(".") in SUFFIX_TOKENS
 
 
+# ── Special character map (from special_character_conversions.xlsx) ───────────
+# Applied BEFORE unidecode so these project-specific mappings take precedence
+# over unidecode's defaults (e.g. æ→ae, œ→oe in unidecode vs. æ→a, œ→o here).
+# ß is excluded from the uppercase mirror because "ß".upper() == "SS" (two chars),
+# which str.maketrans rejects as a key.
+SPECIAL_CHAR_MAP: dict[str, str] = {
+    # a-variants
+    "à": "a", "á": "a", "â": "a", "ä": "a", "æ": "a",
+    "ã": "a", "å": "a", "ā": "a", "ă": "a", "ǎ": "a",
+    # c-variants
+    "ç": "c", "ć": "c",
+    # e-variants
+    "è": "e", "é": "e", "ê": "e", "ë": "e", "ē": "e", "ė": "e", "ę": "e",
+    # i-variants
+    "ì": "i", "í": "i", "î": "i", "ï": "i", "ī": "i", "į": "i", "ı": "i",
+    # l-variants
+    "ł": "l",
+    # n-variants
+    "ñ": "n", "ń": "n",
+    # o-variants
+    "ò": "o", "ó": "o", "ô": "o", "ö": "o", "œ": "o",
+    "ø": "o", "ō": "o", "õ": "o",
+    # s-variants (ß excluded from uppercase mirror — handled separately below)
+    "ś": "s", "š": "s", "ș": "s", "ş": "s", "ß": "ss",
+    # t-variants (Romanian)
+    "ț": "t", "ţ": "t",
+    # u-variants
+    "ù": "u", "ú": "u", "û": "u", "ü": "u", "ū": "u", "ų": "u",
+    # y-variants
+    "ÿ": "y",
+    # z-variants
+    "ž": "z", "ź": "z", "ż": "z",
+    # symbols
+    "§": "sec.",
+}
+
+# str.maketrans keys must be single characters.
+# ß is excluded from the uppercase mirror because "ß".upper() == "SS" (two chars).
+_CHAR_TRANS = str.maketrans({
+    **SPECIAL_CHAR_MAP,
+    **{k.upper(): v for k, v in SPECIAL_CHAR_MAP.items() if len(k.upper()) == 1},
+})
+
+
 def _clean_lower(name: str) -> str:
-    """Lowercase + unidecode + strip apostrophes."""
+    """Lowercase + project special-char map + unidecode + strip apostrophes."""
     s = str(name).lower().strip()
-    s = unidecode(s)
+    s = s.translate(_CHAR_TRANS)   # project-specific map takes priority
+    s = unidecode(s)               # mops up anything else not in the map
     s = s.replace("'", "")
     return s
+
+
+def _capitalize_token(token: str) -> str:
+    """Title-case a single token, preserving hyphen structure.
+    'NORRIS-JONES' → 'Norris-Jones', 'mlesnita' → 'Mlesnita'
+    """
+    return "-".join(part.capitalize() for part in token.split("-"))
+
+
+def _transliterate(name: str) -> str:
+    """
+    Strip diacritics and normalize casing on a final output name string.
+
+    - Applies SPECIAL_CHAR_MAP then unidecode to remove all diacritics.
+    - Title-cases every token so ALL-CAPS surnames become title-case.
+    - Preserves comma structure and hyphenated names.
+
+    Examples:
+      'MLEȘNIŢǍ, Vasilica' → 'Mlesnita, Vasilica'
+      'NORRIS-JONES, James' → 'Norris-Jones, James'
+      'Müller, Jörg'        → 'Muller, Jorg'
+    """
+    s = name.translate(_CHAR_TRANS)
+    s = unidecode(s)
+    # Title-case each whitespace-separated token; the comma stays attached
+    # to whichever token it is part of (e.g. "Mlesnita,") so the
+    # "Surname, Given" structure is preserved without special handling.
+    return " ".join(_capitalize_token(t) for t in s.split())
 
 
 def _strip_trailing_suffixes(tokens: list) -> tuple[list, list]:
@@ -157,7 +230,7 @@ def classify_and_parse(name: str) -> dict:
     if not name or not str(name).strip():
         return _empty_parse()
 
-    raw    = str(name).strip()
+    raw     = str(name).strip()
     lowered = _clean_lower(raw)
 
     # ── Type A: no comma ───────────────────────────────────────────────────────
@@ -336,13 +409,13 @@ def _score_pair(parsed_inp: dict, candidate: str) -> dict:
     )
 
     # Surname similarity
-    inp_last  = " ".join(parsed_inp["surname_tokens"])
-    cand_last = " ".join(parsed_cand["surname_tokens"])
+    inp_last   = " ".join(parsed_inp["surname_tokens"])
+    cand_last  = " ".join(parsed_cand["surname_tokens"])
     last_score = fuzz.ratio(inp_last, cand_last) if (inp_last and cand_last) else 0.0
 
     # First-given-name similarity (first token only)
-    inp_first  = parsed_inp["given_tokens"][0]  if parsed_inp["given_tokens"]  else ""
-    cand_first = parsed_cand["given_tokens"][0] if parsed_cand["given_tokens"] else ""
+    inp_first   = parsed_inp["given_tokens"][0]  if parsed_inp["given_tokens"]  else ""
+    cand_first  = parsed_cand["given_tokens"][0] if parsed_cand["given_tokens"] else ""
     first_score = fuzz.ratio(inp_first, cand_first) if (inp_first and cand_first) else 0.0
 
     score = round(0.5 * base + 0.2 * first_score + 0.3 * last_score, 2)
@@ -352,8 +425,8 @@ def _score_pair(parsed_inp: dict, candidate: str) -> dict:
     # produce identical token sets → identical score.  Position bonus breaks the tie
     # by rewarding whichever candidate's surname is a single token matching real_surname.
     #
-    # "Spears, Victoria Prussen" → surname_tokens=["spears"]         len=1 → +10 ✓
-    # "Prussen Spears, Victoria" → surname_tokens=["prussen","spears"] len>1 → +3 ✗
+    # "Spears, Victoria Prussen" → surname_tokens=["spears"]          len=1 → +10 ✓
+    # "Prussen Spears, Victoria" → surname_tokens=["prussen","spears"] len>1 → +3  ✗
     position_bonus = 0.0
     inp_real = parsed_inp.get("real_surname", "")
     if inp_real and parsed_cand["surname_tokens"]:
@@ -502,12 +575,12 @@ def load_candidates_from_postgres(
         tier1 = [r[0] for r in cur.fetchall() if r and r[0]]
 
     if tier1:
-        return tier1, True      # ← clean candidates, normal threshold
+        return tier1, True      # clean candidates, normal threshold
 
     # ── Tier 2: all-token AND query ────────────────────────────────────────────
     tokens = parsed["all_tokens"]
     if tokens:
-        like_pats = [f"%{t}%" for t in tokens]
+        like_pats   = [f"%{t}%" for t in tokens]
         and_filters = " AND ".join(
             f"lower({column_name}) LIKE %s" for _ in tokens
         )
@@ -523,7 +596,7 @@ def load_candidates_from_postgres(
             tier2 = [r[0] for r in cur.fetchall() if r and r[0]]
 
         if tier2:
-            return tier2, False   # ← potential impostors, strict threshold
+            return tier2, False   # potential impostors, strict threshold
 
     # ── Tier 3: surname substring ──────────────────────────────────────────────
     last_tok = parsed["surname_tokens"][-1] if parsed["surname_tokens"] else real_surname
@@ -568,11 +641,13 @@ def normalize_authors_in_sections(
     ──────────────────────────────
     1. Fetch candidates from DB (3-tier) or CSV.
     2. find_best_match() → best candidate + accept/reject decision.
-    3a. Accepted DB match  → use the DB string (ensure it has a comma).
-    3b. No accepted match  → format_author_name(original input).
+    3a. Accepted DB match  → use the DB string (ensure it has a comma),
+                             then _transliterate() to strip diacritics / fix casing.
+    3b. No accepted match  → format_author_name(original input),
+                             then _transliterate() to strip diacritics / fix casing.
     """
-    sections       = data.get("sections", {})
-    total_authors  = 0
+    sections      = data.get("sections", {})
+    total_authors = 0
     replaced_count = 0
 
     for section_key, section in sections.items():
@@ -608,15 +683,17 @@ def normalize_authors_in_sections(
             # ── Apply result ───────────────────────────────────────────────────
             if best_match and details.get("accepted"):
                 # If the DB entry somehow lacks a comma (< 0.4 % of DB), format it
-                final = best_match if "," in best_match else format_author_name(best_match)
-                if final != author:
-                    replaced_count += 1
-                updated.append(final)
+                raw_final = best_match if "," in best_match else format_author_name(best_match)
             else:
-                formatted = format_author_name(author)
-                if formatted != author:
-                    replaced_count += 1
-                updated.append(formatted)
+                raw_final = format_author_name(author)
+
+            # Strip diacritics and normalize casing on all output (covers
+            # ALL-CAPS surnames, Romanian/other diacritics, unidecode remainder).
+            final = _transliterate(raw_final)
+
+            if final != author:
+                replaced_count += 1
+            updated.append(final)
 
         section["authors"] = updated
 
