@@ -377,10 +377,9 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
             scoped_split["end_page"] = first_article_file_page - 1
         toc_results = check_toc(ocr_filepath, base_folder, scoped_split, effective_scan, isStrict)
 
-        toc_pages_all = toc_pages
-
         # Get Page who has ToC: If not then return None 
         toc_pages = get_toc_pages(toc_results) 
+        toc_pages_all = toc_pages 
 
         # ── For non-English journals, prefer English TOC if available ──
         if not isEnglish and toc_pages:

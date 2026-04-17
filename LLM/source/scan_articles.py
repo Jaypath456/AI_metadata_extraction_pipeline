@@ -4,7 +4,7 @@ import re
 
 from .metadata_extractor import load_json, save_json 
 from .ocr import extract_text
-from .llm import is_new_article, extract_article_fields, is_english_title, get_article_title_from_page, extract_article_fields_non_english
+from .llm import is_new_article, extract_article_fields, is_english_title, get_article_title_from_page, extract_article_fields_non_english, is_article_start
 from .article_extractor import extract_article_doi, get_external_link
 from .verifier.verify_article_title import verify_article_title
 from .verifier.verify_article_authors import verify_article_authors 
@@ -510,7 +510,7 @@ def scan_first_article(split_pages, page_offset, ocr_filepath, max_pages=50):
                 continue
             entry["ocrText"] = ocr_text
 
-        result = is_new_article(ocr_text, image_path=entry.get("filePath"))
+        result = is_article_start(ocr_text, image_path=entry.get("filePath"))
 
         if result:
             file_page = i + 1

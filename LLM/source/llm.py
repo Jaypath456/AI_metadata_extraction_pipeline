@@ -674,6 +674,52 @@ def is_new_article(ocr_text, image_path=None):
 
     return raw.strip().upper().startswith("YES") 
 
+def is_article_start(ocr_text, image_path=None):
+    """
+    More permissive variant of is_new_article — used by scan_first_article
+    to find the very first article in a journal.
+    Allows section headers like 'ARTICLES', 'NOTES', 'COMMENTS' above the title.
+    """
+
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than YES or NO will crash the pipeline.\n\n"
+        "TASK: Is this the FIRST page of an article in a journal?\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        "A first page of an article MUST have:\n"
+        "  - An article title prominently displayed\n"
+        "  - Author name(s) on the same page below the title\n"
+        "  - The beginning of body text, abstract, or a table of contents for that article\n\n"
+        "A first page of an article OFTEN has:\n"
+        "  - A DOI or footnote with article metadata\n"
+        "  - An institutional affiliation for the authors\n"
+        "  - A section label like 'ARTICLES', 'NOTES', 'COMMENTS', 'ESSAY' above the title — this is OK\n\n"
+        "This is NOT a first page of an article:\n"
+        "  - A letter from the editor, editor's note, foreword, preface, or editorial\n"
+        "  - A journal-level table of contents listing multiple articles with page numbers\n"
+        "  - A title page or front cover of the entire journal issue\n"
+        "  - An editorial board, masthead, or copyright page\n"
+        "  - A continuation of body text with no new title or author at the top\n"
+        "  - A blank, advertisement, or subscription page\n"
+        "  - A page that starts with a section heading (like 'III.' or 'Introduction') — "
+        "these are continuations of an existing article, not a new one\n"
+        "  - A page showing numbered outline entries or sub-sections with page numbers\n\n"
+        "IMPORTANT: A page must have BOTH a title AND author name(s) to qualify.\n\n"
+        "CRITICAL: The author name MUST appear on THIS page directly under the title. "
+        "If you only see a section heading or roman numeral outline entry at the top, answer NO.\n\n"
+        "RULES:\n"
+        "  - Respond with ONLY YES or NO\n"
+        "  - Do NOT explain or add any other text\n"
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Below is the OCR text of the page. An image is also attached — use BOTH to make your decision. Visual cues like large bold titles and author names below them are strong signals.\n\nPAGE TEXT:\n-----------------\n{ocr_text}\n-----------------\n",
+        image_path=image_path
+    )
+
+    return raw.strip().upper().startswith("YES")
+
 
 
 def extract_article_fields(ocr_text, image_path=None):
