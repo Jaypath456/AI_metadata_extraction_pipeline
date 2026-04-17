@@ -28,6 +28,19 @@ def _titles_are_duplicate(title_a: str, title_b: str, threshold: float = 0.9) ->
     return SequenceMatcher(None, a, b).ratio() >= threshold
 
 
+import re
+
+def normalize_author(name: str) -> str:
+    """Remove parenthetical parts from author names e.g. '(Nguyen), Chloe Wallace' → 'Chloe Wallace'"""
+    if not name:
+        return name
+    # Remove leading parenthetical: "(Nguyen), Chloe Wallace" → "Chloe Wallace"
+    name = re.sub(r'^\([^)]*\),?\s*', '', name).strip()
+    # Remove trailing parenthetical: "Chloe Wallace (Nguyen)" → "Chloe Wallace"
+    name = re.sub(r'\s*\([^)]*\)\s*$', '', name).strip()
+    return name
+
+
 def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
     """
     Sequentially scans pages to detect article boundaries
@@ -227,7 +240,8 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
             "doi": "",
             "external_url": "",
             # "external_url": external_link or "",
-            "authors": result.get("authors") or [],
+            # "authors": result.get("authors") or [],
+            "authors": [normalize_author(a) for a in (result.get("authors") or []) if a],
             "first_page": start_file, 
             "last_page": end_file, 
             "first_page_native": start_file - page_offset, 
