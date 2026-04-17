@@ -7,14 +7,10 @@ import logging
 from copy import deepcopy
 import sys
 
-# 1. Move your path definitions UP here
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
 
-# 2. Add the project root to the system path
 sys.path.append(PROJECT_ROOT)
-
-# 3. NOW you can safely import from Combinator
 
 from Combinator.author_normalization import (
     DEFAULT_DB_COLUMN,
@@ -54,9 +50,9 @@ def load_yaml(path):
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
-def normalize_authors_before_yaml(input_json):
 
-    print("Normalizing authors using PostgreSQL database (if configured)...") 
+def normalize_authors_before_yaml(input_json):
+    print("Normalizing authors using PostgreSQL database (if configured)...")
 
     db_table = os.getenv("AUTHOR_NORMALIZATION_DB_TABLE", DEFAULT_DB_TABLE).strip()
     db_column = os.getenv("AUTHOR_NORMALIZATION_DB_COLUMN", DEFAULT_DB_COLUMN).strip()
@@ -64,9 +60,8 @@ def normalize_authors_before_yaml(input_json):
     connection = None
 
     try:
-
-        print(f"Checking PostgreSQL configuration for author normalization...") 
-        print(os.getenv("DATABASE_URL")        or os.getenv("PGDATABASE") or (os.getenv("PGHOST") and os.getenv("PGUSER")))
+        print(f"Checking PostgreSQL configuration for author normalization...")
+        print(os.getenv("DATABASE_URL") or os.getenv("PGDATABASE") or (os.getenv("PGHOST") and os.getenv("PGUSER")))
         postgres_configured = bool(
             os.getenv("DATABASE_URL")
             or os.getenv("PGDATABASE")
@@ -74,10 +69,8 @@ def normalize_authors_before_yaml(input_json):
         )
 
         if not postgres_configured:
-            print("PostgreSQL environment variables not fully configured. Skipping author normalization.") 
-            logging.info(
-                "Author normalization skipped: PostgreSQL environment is not configured"
-            )
+            print("PostgreSQL environment variables not fully configured. Skipping author normalization.")
+            logging.info("Author normalization skipped: PostgreSQL environment is not configured")
             return input_json
 
         connection = get_db_connection()
@@ -176,23 +169,31 @@ def normalize_text_list(values):
             cleaned.append(text)
     return cleaned
 
+
 def _is_pre_content_type(rec_type: str) -> bool:
     """Return True for section types that go before the issue/TOC."""
     return rec_type in ("titlepage",)
 
 
+_EDITOR_PATTERN = re.compile(r'\beditor\b', re.IGNORECASE)
+
+
 def _is_editor_type(rec: dict) -> bool:
-    """Return True for editor/notes sections that go after TOC but before articles."""
     if rec.get("type") == "notes":
         return True
-    desc = (rec.get("description") or "").lower()
-    if "letter from the editor" in desc or "editor" in desc:
-        return True
-    # Also check title field
-    title = (rec.get("title") or "").lower()
-    if "letter from the editor" in title or "editor" in title:
-        return True
+    for field in ("description", "title"):
+        if _EDITOR_PATTERN.search(rec.get(field) or ""):
+            return True
     return False
+
+
+def _try_int(val):
+    """Safely convert a value to int, returning None on failure."""
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
 
 def update_pages_sections(
     structure_yml: dict,
@@ -202,94 +203,13 @@ def update_pages_sections(
     input_json: dict,
 ) -> dict:
     output = deepcopy(result)
-    pages = deepcopy(structure_yml.get("pages", []))
+    pages = deepcopy(output.get("pages", []))
     if not pages:
         return output
 
     new_sections = result.get("sections", {})
     volume_sid = get_volume_section_id(new_sections)
 
-    # ------------------------------------------------------------------ #
-    # 1. Build per-issue lookup using old max sid as the boundary
-    # ------------------------------------------------------------------ #
-    old_max_sid = get_max_section_id(structure_yml.get("sections", {"0": {}}))
-
-    sorted_new_sids = sorted(
-        (int(k), v) for k, v in new_sections.items()
-        if int(k) > old_max_sid
-    )
-
-    sid_iter = iter(sorted_new_sids)
-    issue_meta = {}
-
-    for issue_key in issue_keys:
-        toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
-        records = records_by_issue.get(issue_key, [])
-
-        # Separate records same way as append_issue_sections
-        titlepage_recs = [r for r in records if _is_pre_content_type(r.get("type", ""))]
-        editor_recs    = [r for r in records if _is_editor_type(r)]
-        article_recs   = [r for r in records
-                          if not _is_pre_content_type(r.get("type", ""))
-                          and not _is_editor_type(r)]
-
-        # Skip titlepage sids (they go under volume, not issue)
-        titlepage_articles = []
-        for rec in titlepage_recs:
-            try:
-                art_sid, _ = next(sid_iter)
-            except StopIteration:
-                break
-            titlepage_articles.append({
-                "sid":               art_sid,
-                "first_page_native": str(rec["start_native"]),
-                "last_page_native":  str(rec["end_native"]),
-                "first_page":        rec.get("first_page"),
-                "last_page":         rec.get("last_page"),
-            })
-
-        # Issue sid
-        try:
-            issue_sid, _ = next(sid_iter)
-        except StopIteration:
-            break
-
-        # TOC sid
-        toc_sid = None
-        if toc_enabled:
-            try:
-                toc_sid, _ = next(sid_iter)
-            except StopIteration:
-                pass
-
-        # Editor + article sids
-        articles = []
-        for rec in (editor_recs + article_recs):
-            try:
-                art_sid, _ = next(sid_iter)
-            except StopIteration:
-                break
-            articles.append({
-                "sid":               art_sid,
-                "first_page_native": str(rec["start_native"]),
-                "last_page_native":  str(rec["end_native"]),
-                "first_page":        rec.get("first_page"),
-                "last_page":         rec.get("last_page"),
-            })
-
-        # Combine titlepage + editor + articles for page matching
-        all_issue_articles = titlepage_articles + articles
-
-        issue_meta[issue_key] = {
-            "issue_sid": issue_sid,
-            "toc_sid":   toc_sid,
-            "articles":  all_issue_articles,
-        }
-        
-
-    # ------------------------------------------------------------------ #
-    # 2. Find the first page whose section list has exactly [volume_sid]
-    # ------------------------------------------------------------------ #
     start_idx = None
     for i, page in enumerate(pages):
         sec_list = page.get("section", [])
@@ -300,177 +220,234 @@ def update_pages_sections(
     if start_idx is None:
         return output
 
-    # ------------------------------------------------------------------ #
-    # 3. Walk pages from start_idx, assigning section lists
-    # ------------------------------------------------------------------ #
-    def is_numeric(val):
+    old_max_sid = get_max_section_id(structure_yml.get("sections", {"0": {}}))
+
+    sorted_new_sids = sorted(
+        (int(k), v) for k, v in new_sections.items()
+        if int(k) > old_max_sid
+    )
+    sid_iter = iter(sorted_new_sids)
+
+    issue_meta = {}
+
+    for issue_key in issue_keys:
+        toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
+        records     = records_by_issue.get(issue_key, [])
+
+        # Sort by first_page so sid assignment matches page order
+        records_sorted = sorted(records, key=lambda r: r.get("first_page") or 0)
+
+        titlepage_recs = [r for r in records_sorted if _is_pre_content_type(r.get("type", ""))]
+        editor_recs    = [r for r in records_sorted if _is_editor_type(r)]
+        article_recs   = [r for r in records_sorted
+                          if not _is_pre_content_type(r.get("type", ""))
+                          and not _is_editor_type(r)]
+
+        titlepage_articles = []
+        for rec in titlepage_recs:
+            try:
+                art_sid, _ = next(sid_iter)
+            except StopIteration:
+                break
+            titlepage_articles.append({
+                "sid":               art_sid,
+                "first_page":        rec.get("first_page"),
+                "last_page":         rec.get("last_page"),
+                "first_page_native": rec.get("first_page_native"),
+                "last_page_native":  rec.get("last_page_native"),
+                "type":              "titlepage",
+            })
+
         try:
-            int(str(val).strip())
-            return True
-        except ValueError:
-            return False
+            issue_sid, _ = next(sid_iter)
+        except StopIteration:
+            break
 
-    def native_str(val):
-        return str(val).strip()
+        toc_sid      = None
+        toc_page_ids = []
+        if toc_enabled:
+            try:
+                toc_sid, _ = next(sid_iter)
+            except StopIteration:
+                pass
+            toc_data = input_json.get("TOC", {})
+            if isinstance(toc_data, dict):
+                raw = toc_data.get(str(issue_key), [])
+                toc_page_ids = sorted(raw) if isinstance(raw, list) else []
+            elif isinstance(toc_data, list):
+                toc_page_ids = sorted(toc_data)
 
-    issue_key_iter    = iter(issue_keys)
-    current_issue_key = next(issue_key_iter, None)
-    current_issue_sid = None
-    current_toc_sid   = None
-    current_art_idx   = -1
-    current_article   = None
-    in_article        = False
+        content_articles = []
+        for rec in (editor_recs + article_recs):
+            try:
+                art_sid, _ = next(sid_iter)
+            except StopIteration:
+                break
+            content_articles.append({
+                "sid":               art_sid,
+                "first_page":        rec.get("first_page"),
+                "last_page":         rec.get("last_page"),
+                "first_page_native": rec.get("first_page_native"),
+                "last_page_native":  rec.get("last_page_native"),
+                "type":              rec.get("type", ""),
+            })
 
-    for i in range(start_idx, len(pages)):
-        page     = pages[i]
-        sec_list = page.get("section", [])
+        toc_insection = None
+        if toc_sid is not None:
+            toc_sec = new_sections.get(str(toc_sid), new_sections.get(toc_sid, {}))
+            toc_insection = toc_sec.get("insection")
 
-        if len(sec_list) > 1:
+        issue_meta[issue_key] = {
+            "issue_sid":      issue_sid,
+            "toc_sid":        toc_sid,
+            "toc_page_ids":   toc_page_ids,
+            "toc_insection":  toc_insection,
+            "titlepage_arts": titlepage_articles,
+            "content_arts":   content_articles,
+        }
+
+    pageid_to_idx = {page["id"]: i for i, page in enumerate(pages)}
+
+    def safe_int(val):
+        try: return int(val)
+        except: return 0
+
+    max_page_id = max((safe_int(p["id"]) for p in pages), default=0)
+
+    def assign(page_obj, section_list):
+        page_obj["section"] = section_list
+
+    blocks = []
+
+    for issue_key in issue_keys:
+        if issue_key not in issue_meta:
             continue
+        meta = issue_meta[issue_key]
+        issue_sid     = meta["issue_sid"]
+        toc_sid       = meta["toc_sid"]
+        toc_page_ids  = meta["toc_page_ids"]
+        toc_insection = meta["toc_insection"]
 
-        if current_issue_key is None:
-            break  # no more issues — trailing pages, leave alone
+        for tp in meta["titlepage_arts"]:
+            if tp.get("first_page") is not None:
+                blocks.append({
+                    "fp":        tp["first_page"],
+                    "lp":        tp.get("last_page"),
+                    "lp_native": _try_int(tp.get("last_page_native")),
+                    "fp_native": _try_int(tp.get("first_page_native")),
+                    "section":   [tp["sid"], volume_sid],
+                    "new_sid":   tp["sid"],
+                })
 
-        meta              = issue_meta.get(current_issue_key, {})
-        current_issue_sid = meta.get("issue_sid")
-        current_toc_sid   = meta.get("toc_sid")
-        articles          = meta.get("articles", [])
+        if toc_sid is not None and toc_page_ids:
+            toc_fp = min(toc_page_ids)
+            toc_section = (
+                [toc_sid, issue_sid, volume_sid]
+                if toc_insection != volume_sid
+                else [toc_sid, volume_sid]
+            )
+            blocks.append({
+                "fp":        toc_fp,
+                "lp":        None,
+                "lp_native": None,
+                "fp_native": None,
+                "section":   toc_section,
+                "new_sid":   toc_sid,
+            })
 
-        native = native_str(page.get("native", ""))
+        for art in meta["content_arts"]:
+            if art.get("first_page") is not None:
+                blocks.append({
+                    "fp":        art["first_page"],
+                    "lp":        art.get("last_page"),
+                    "lp_native": _try_int(art.get("last_page_native")),
+                    "fp_native": _try_int(art.get("first_page_native")),
+                    "section":   [art["sid"], issue_sid, volume_sid],
+                    "new_sid":   art["sid"],
+                })
 
-        if not is_numeric(native):
-            if in_article and current_article:
-                page["section"] = [current_article["sid"], current_issue_sid, volume_sid]
+    blocks.sort(key=lambda x: x["fp"])
+
+    # ------------------------------------------------------------------
+    # Build page_id -> native mapping from structure pages, for
+    # shared-page detection (need to find page_id for the shared native
+    # page number).
+    # ------------------------------------------------------------------
+    pageid_to_native = {}
+    for page in pages:
+        native_val = _try_int(page.get("native"))
+        if native_val is not None:
+            pageid_to_native[page["id"]] = native_val
+
+    # ------------------------------------------------------------------
+    # Detect shared-page pairs:
+    # A shared page exists when block[i].lp_native == block[i+1].fp_native
+    # AND both are valid integers.
+    # shared_page_overrides maps page_id -> combined section list.
+    # ------------------------------------------------------------------
+    shared_page_overrides = {}  # page_id -> section list
+
+    for i in range(len(blocks) - 1):
+        curr = blocks[i]
+        nxt  = blocks[i + 1]
+
+        curr_lp_native = curr.get("lp_native")
+        nxt_fp_native  = nxt.get("fp_native")
+
+        if (
+            curr_lp_native is not None
+            and nxt_fp_native is not None
+            and curr_lp_native == nxt_fp_native
+        ):
+            # The shared page's page_id is the first_page of the next article
+            shared_pid = nxt["fp"]
+
+            # Combined section: [next_sid, curr_sid] + tail of next_section
+            # next_section = [next_sid, issue_sid, volume_sid]
+            # curr_section = [curr_sid, issue_sid, volume_sid]
+            next_section = nxt["section"]
+            curr_section = curr["section"]
+            combined = [next_section[0], curr_section[0]] + list(next_section[1:])
+
+            shared_page_overrides[shared_pid] = combined
+
+    # ------------------------------------------------------------------
+    # Assign sections to pages
+    # ------------------------------------------------------------------
+    for i, block in enumerate(blocks):
+        fp = block["fp"]
+        next_fp = blocks[i + 1]["fp"] if i + 1 < len(blocks) else max_page_id + 1
+        lp = next_fp - 1
+        if fp > lp:
+            lp = fp
+        for pid in range(fp, lp + 1):
+            if pid not in pageid_to_idx:
+                continue
+            if pid in shared_page_overrides:
+                assign(pages[pageid_to_idx[pid]], shared_page_overrides[pid])
             else:
-                # Find the owning section by first_page ranges:
-                # sort sections that have first_page, then find the last one
-                # whose first_page <= this page's id
-                page_id = page.get("id")
-                matched_art = None
-                if page_id is not None:
-                    # Build sorted list of sections with first_page
-                    sections_with_fp = sorted(
-                        [a for a in articles if a.get("first_page") is not None],
-                        key=lambda a: a["first_page"]
-                    )
-                    # Also include TOC pages from input_json
-                    toc_pages = []
-                    if current_toc_sid is not None:
-                        toc_data = input_json.get("TOC", {})
-                        if isinstance(toc_data, dict):
-                            for pages_list in toc_data.values():
-                                if isinstance(pages_list, list):
-                                    toc_pages.extend(pages_list)
+                assign(pages[pageid_to_idx[pid]], block["section"])
 
-                    # Check TOC pages first (known from pipeline detection)
-                    if toc_pages and page_id in toc_pages:
-                        new_sec_list = []
-                        if current_toc_sid is not None:
-                            new_sec_list.append(current_toc_sid)
-                        new_sec_list.append(current_issue_sid)
-                        new_sec_list.append(volume_sid)
-                        page["section"] = new_sec_list
-                        current_art_idx = -1
-                        current_article = None
-                        in_article      = False
-                        continue
+    # Forward-fill: unassigned pages after last block
+    last_section = []
+    for page in pages:
+        if page.get("section"):
+            last_section = page["section"]
+        elif last_section:
+            assign(page, last_section)
 
-                    # Find the section whose first_page is <= page_id,
-                    # and the next section hasn't started yet
-                    for idx_a, art in enumerate(sections_with_fp):
-                        fp = art["first_page"]
-                        if idx_a + 1 < len(sections_with_fp):
-                            upper = sections_with_fp[idx_a + 1]["first_page"] - 1
-                        else:
-                            upper = page_id
-                        if fp <= page_id <= upper:
-                            matched_art = art
-                            break
-
-                if matched_art:
-                    art_sec = new_sections.get(str(matched_art["sid"]), new_sections.get(matched_art["sid"], {}))
-                    if art_sec.get("type") == "titlepage":
-                        page["section"] = [matched_art["sid"], volume_sid]
-                    else:
-                        page["section"] = [matched_art["sid"], current_issue_sid, volume_sid]
-                else:
-                    # Default: assign to TOC
-                    new_sec_list = []
-                    if current_toc_sid is not None:
-                        new_sec_list.append(current_toc_sid)
-                    new_sec_list.append(current_issue_sid)
-                    new_sec_list.append(volume_sid)
-                    page["section"] = new_sec_list
-
-                current_art_idx = -1
-                current_article = None
-                in_article      = False
-
-        else:
-            # ── Numeric native page ──────────────────────────────────────
-            native_int = int(native)
-
-            # Try to start the next article if not currently in one
-            if not in_article or current_article is None:
-                next_idx = current_art_idx + 1
-                if next_idx < len(articles):
-                    candidate = articles[next_idx]
-                    fp = candidate["first_page_native"]
-                    lp = candidate["last_page_native"]
-                    # FIX: also match if we're WITHIN the article's range, not just at the start
-                    if fp and is_numeric(fp) and lp and is_numeric(lp):
-                        if int(fp) <= native_int <= int(lp):
-                            current_art_idx = next_idx
-                            current_article = candidate
-                            in_article      = True
-                    elif fp and is_numeric(fp) and int(fp) == native_int:
-                        current_art_idx = next_idx
-                        current_article = candidate
-                        in_article      = True
-
-            # Check if we've passed the end of the current article
-            if in_article and current_article:
-                lp = current_article["last_page_native"]
-                if lp and is_numeric(lp) and native_int > int(lp):
-                    next_idx = current_art_idx + 1
-                    if next_idx < len(articles):
-                        candidate = articles[next_idx]
-                        fp = candidate["first_page_native"]
-                        if fp and is_numeric(fp) and int(fp) == native_int:
-                            current_art_idx = next_idx
-                            current_article = candidate
-                            in_article      = True
-                        else:
-                            in_article      = False
-                            current_article = None
-                    else:
-                        # No more articles in this issue
-                        in_article        = False
-                        current_article   = None
-                        next_issue_key    = next(issue_key_iter, None)
-                        current_issue_key = next_issue_key
-                        break  # trailing page — leave alone
-
-            if in_article and current_article:
-                page["section"] = [current_article["sid"], current_issue_sid, volume_sid]
-
-            # Check if this was the last page of the last article in the issue
-            if (
-                in_article
-                and current_article
-                and current_article["last_page_native"]
-                and is_numeric(current_article["last_page_native"])
-                and native_int == int(current_article["last_page_native"])
-                and current_art_idx == len(articles) - 1
-            ):
-                next_issue_key    = next(issue_key_iter, None)
-                current_issue_key = next_issue_key
-                current_art_idx   = -1
-                current_article   = None
-                in_article        = False
+    # Backward-fill: unassigned pages before first block (only [volume_sid] or empty)
+    _last_pre = []
+    for _p in pages:
+        _sec = _p.get("section", [])
+        if _sec and _sec != [volume_sid]:
+            _last_pre = list(_sec)
+        elif (not _sec or _sec == [volume_sid]) and _last_pre:
+            _p["section"] = list(_last_pre)
 
     output["pages"] = pages
     return output
+
 
 def is_toc_enabled(input_json):
     toc_value = input_json.get("TOC", False)
@@ -560,7 +537,6 @@ def build_creator_list(sec):
 
 
 def detect_new_json_format(input_json):
-
     sections = input_json.get("sections", {})
     for sec in sections.values():
         if "first_page_native" in sec or "issue" in sec:
@@ -569,7 +545,6 @@ def detect_new_json_format(input_json):
 
 
 def build_article_records_from_json(input_json, skip_probable_matter=True):
-
     use_new_format = detect_new_json_format(input_json)
 
     json_sections = input_json.get("sections", {})
@@ -599,27 +574,31 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
                     issue_key = normalize_text(raw_issue) if raw_issue else "1"
 
             records.append({
-                "old_sid":       int(old_sid_str),
-                "start_native":  start_native,
-                "end_native":    end_native,
-                "page_mappable": bool(start_native),
-                "issue_key":     issue_key,
-                "title":         title_raw,
-                "creator":       build_creator_list(sec),
-                "doi":           normalize_text(sec.get("doi", "")),
-                "external_url":  normalize_text(sec.get("external_url", sec.get("url", ""))),
-                "citation":      normalize_text(sec.get("citation", "")),
-                "description":   normalize_text(sec.get("description", "")),
-                "subject":       normalize_text_list(sec.get("subject", [])),
-                "type":          normalize_text(sec.get("type", "")),
-                "date":          normalize_text(sec.get("date", "")),
-                "release_date":  normalize_text(sec.get("release_date", "")),
-                "orcid":         normalize_text_list(sec.get("orcid", [])),
-                "first_page":    sec.get("first_page"),  # ← THIS LINE IS MISSING
-                "last_page":     sec.get("last_page"),   # ← THIS LINE IS MISSING
+                "old_sid":            int(old_sid_str),
+                "start_native":       start_native,
+                "end_native":         end_native,
+                "page_mappable":      bool(sec.get("first_page") is not None),
+                "issue_key":          issue_key,
+                "title":              title_raw,
+                "creator":            build_creator_list(sec),
+                "doi":                normalize_text(sec.get("doi", "")),
+                "external_url":       normalize_text(sec.get("external_url", sec.get("url", ""))),
+                "citation":           normalize_text(sec.get("citation", "")),
+                "description":        normalize_text(sec.get("description", "")),
+                "subject":            normalize_text_list(sec.get("subject", [])),
+                "type":               normalize_text(sec.get("type", "")),
+                "date":               normalize_text(sec.get("date", "")),
+                "release_date":       normalize_text(sec.get("release_date", "")),
+                "orcid":              normalize_text_list(sec.get("orcid", [])),
+                "first_page":         sec.get("first_page"),
+                "last_page":          sec.get("last_page"),
+                # Native page values preserved for shared-page detection
+                "first_page_native":  raw_first_page_native,
+                "last_page_native":   raw_last_page_native,
             })
 
     else:
+        # Legacy format: no first_page/last_page page-id fields available.
         json_pages = input_json.get("pages", [])
         max_len = min(len(json_pages), len(ordered_section_items))
 
@@ -634,22 +613,26 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
             start_native = normalize_text(page_obj.get("native", ""))
 
             records.append({
-                "old_sid":       int(old_sid_str),
-                "start_native":  start_native,
-                "end_native":    "",
-                "page_mappable": bool(start_native),
-                "issue_key":     "1",
-                "title":         title_raw,
-                "creator":       build_creator_list(sec),
-                "doi":           normalize_text(sec.get("doi", "")),
-                "external_url":  normalize_text(sec.get("external_url", sec.get("url", ""))),
-                "citation":      normalize_text(sec.get("citation", "")),
-                "description":   normalize_text(sec.get("description", "")),
-                "subject":       normalize_text_list(sec.get("subject", [])),
-                "type":          normalize_text(sec.get("type", "")),
-                "date":          normalize_text(sec.get("date", "")),
-                "release_date":  normalize_text(sec.get("release_date", "")),
-                "orcid":         normalize_text_list(sec.get("orcid", [])),
+                "old_sid":            int(old_sid_str),
+                "start_native":       start_native,
+                "end_native":         "",
+                "page_mappable":      False,
+                "issue_key":          "1",
+                "title":              title_raw,
+                "creator":            build_creator_list(sec),
+                "doi":                normalize_text(sec.get("doi", "")),
+                "external_url":       normalize_text(sec.get("external_url", sec.get("url", ""))),
+                "citation":           normalize_text(sec.get("citation", "")),
+                "description":        normalize_text(sec.get("description", "")),
+                "subject":            normalize_text_list(sec.get("subject", [])),
+                "type":               normalize_text(sec.get("type", "")),
+                "date":               normalize_text(sec.get("date", "")),
+                "release_date":       normalize_text(sec.get("release_date", "")),
+                "orcid":              normalize_text_list(sec.get("orcid", [])),
+                "first_page":         None,
+                "last_page":          None,
+                "first_page_native":  None,
+                "last_page_native":   None,
             })
 
     return records
@@ -688,7 +671,6 @@ def get_volume_section_id(existing_sections: dict) -> int:
 
 
 def build_new_issue_section(input_json: dict, volume_sid: int, issue_key: str) -> dict:
-    # Use per-issue date if available, fall back to top-level date
     issue_date = normalize_text(
         input_json.get("issue_date", {}).get(issue_key, "")
         or input_json.get("date", "")
@@ -732,14 +714,12 @@ def append_issue_sections(
     volume_sid = get_volume_section_id(existing_sections)
     next_sid   = get_max_section_id(existing_sections) + 1
 
-    # Normalize issue field to always be a list
     raw_issue = input_json.get("issue", "1")
     if isinstance(raw_issue, list):
         issue_keys = [normalize_text(i) for i in raw_issue if normalize_text(i)]
     else:
         issue_keys = [normalize_text(raw_issue)] if normalize_text(raw_issue) else ["1"]
 
-    # Pre-group article records by issue_key
     all_records = build_article_records_from_json(
         input_json=input_json,
         skip_probable_matter=skip_probable_matter,
@@ -747,21 +727,20 @@ def append_issue_sections(
     records_by_issue: dict = {}
     for rec in all_records:
         records_by_issue.setdefault(rec["issue_key"], []).append(rec)
+    for ik in records_by_issue:
+        records_by_issue[ik].sort(key=lambda r: r.get("first_page") or 0)
 
     new_sections: dict = {}
 
     for issue_key in issue_keys:
-        toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
+        toc_enabled   = is_toc_enabled_for_issue(input_json, issue_key)
         issue_records = records_by_issue.get(issue_key, [])
 
-        # ── Separate records into: titlepage, editor, regular articles ──
         titlepage_recs = [r for r in issue_records if _is_pre_content_type(r.get("type", ""))]
         editor_recs    = [r for r in issue_records if _is_editor_type(r)]
         article_recs   = [r for r in issue_records
                           if not _is_pre_content_type(r.get("type", ""))
                           and not _is_editor_type(r)]
-
-        # ── Ordering: TitlePage → Issue → TOC → Editor → Articles ──
 
         # 1. TitlePage sections (insection = volume, before issue)
         for rec in titlepage_recs:
@@ -840,61 +819,6 @@ def build_new_article_section(rec: dict, new_issue_sid: int) -> dict:
     return sec
 
 
-# def append_issue_sections(
-#     input_json: dict,
-#     structure_yml: dict,
-#     skip_probable_matter: bool = True,
-# ) -> dict:
-#     output = deepcopy(structure_yml)
-#     existing_sections: dict = output.get("sections", {})
-
-#     if not existing_sections:
-#         raise ValueError("structure.yml has no existing sections to append to.")
-
-#     volume_sid = get_volume_section_id(existing_sections)
-#     next_sid   = get_max_section_id(existing_sections) + 1
-
-#     # Normalize issue field to always be a list
-#     raw_issue = input_json.get("issue", "1")
-#     if isinstance(raw_issue, list):
-#         issue_keys = [normalize_text(i) for i in raw_issue if normalize_text(i)]
-#     else:
-#         issue_keys = [normalize_text(raw_issue)] if normalize_text(raw_issue) else ["1"]
-
-#     # Pre-group article records by issue_key
-#     all_records = build_article_records_from_json(
-#         input_json=input_json,
-#         skip_probable_matter=skip_probable_matter,
-#     )
-#     records_by_issue: dict = {}
-#     for rec in all_records:
-#         records_by_issue.setdefault(rec["issue_key"], []).append(rec)
-
-#     new_sections: dict = {}
-
-#     for issue_key in issue_keys:
-#         toc_enabled = is_toc_enabled_for_issue(input_json, issue_key)
-
-#         # 1. Issue section
-#         issue_sid = next_sid
-#         new_sections[issue_sid] = build_new_issue_section(input_json, volume_sid, issue_key)
-#         next_sid += 1
-
-#         # 2. TOC section (if enabled for this issue)
-#         if toc_enabled:
-#             new_sections[next_sid] = build_new_toc_section(issue_sid)
-#             next_sid += 1
-
-#         # 3. Articles belonging to this issue
-#         for rec in records_by_issue.get(issue_key, []):
-#             new_sections[next_sid] = build_new_article_section(rec, issue_sid)
-#             next_sid += 1
-
-#     merged = {**existing_sections, **new_sections}
-#     output["sections"] = dict(sorted(merged.items(), key=lambda kv: int(kv[0])))
-#     return output
-
-
 def process_one_json(json_filename: str, keep_probable_matter: bool = False):
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -938,8 +862,8 @@ def process_one_json(json_filename: str, keep_probable_matter: bool = False):
             issue_keys = [normalize_text(raw_issue)] if normalize_text(raw_issue) else ["1"]
 
         result = update_pages_sections(
-            structure_yml=structure_yml,   # original — for old sid boundary + page source
-            result=result,                 # has appended sections — base for output
+            structure_yml=structure_yml,
+            result=result,
             records_by_issue=records_by_issue,
             issue_keys=issue_keys,
             input_json=input_json,
