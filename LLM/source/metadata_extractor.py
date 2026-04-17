@@ -179,7 +179,8 @@ def extract_metadata(ocr_filepath, metadata_filepath, MAX_PAGES=10, volume=None,
     for field_name, value in verified_fields.items():
         if field_name == "date":
             issue_key = str(Issue) if Issue is not None else "-1"
-            metadata["issue_date"][issue_key] = value
+            normalized_value = re.sub(r',\s*(\d{4})$', r' \1', str(value).strip())
+            metadata["issue_date"][issue_key] = normalized_value
         # elif field_name == "issue":
         #     # Store as list — append if not already present
         #     if not isinstance(metadata["issue"], list):

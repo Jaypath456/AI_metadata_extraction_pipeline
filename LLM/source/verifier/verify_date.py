@@ -50,7 +50,8 @@ def verify_date(value):
 
     # Check for Season + Year pattern (e.g. "Spring 2025")
     season_pattern = re.compile(
-        r"^(" + "|".join(SEASONS) + r")\s+(\d{4})$", re.IGNORECASE
+        # r"^(" + "|".join(SEASONS) + r")\s+(\d{4})$", re.IGNORECASE
+        r"^(" + "|".join(SEASONS) + r"),?\s+(\d{4})$", re.IGNORECASE
     )
     season_match = season_pattern.match(value_str)
     if season_match:
