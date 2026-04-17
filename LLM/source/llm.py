@@ -282,6 +282,43 @@ def is_english_toc_page(ocr_text, image_path=None):
     return raw.strip().upper().startswith("YES"), raw
 
 
+def extract_article_fields_non_english(ocr_text, image_path=None):
+    system_prompt = (
+        "You are part of a development pipeline. "
+        "Returning anything other than valid JSON will crash the pipeline.\n\n"
+        "You will receive BOTH the OCR text AND an image of the page. Use both.\n\n"
+        "TASK: Extract the article title and authors from the text below.\n\n"
+        "RULES:\n"
+        "  - Return ONLY a JSON object with keys: title, title_english, authors\n"
+        "  - title: The article title in its original language\n"
+        "  - title_english: The English title if the article has one, otherwise null\n"
+        "    (Some articles have both a native language title AND an English title on the page)\n"
+        "  - authors: A list of author names, each as a string\n"
+        "  - Use null for any field you cannot find\n"
+        "  - Do NOT include journal name, volume, or issue as the title\n"
+        "  - Do NOT wrap in markdown code fences or add any explanation\n"
+        "  - Output must be parseable by json.loads() directly\n\n"
+        "EXAMPLE OUTPUT (bilingual article):\n"
+        '{"title": "Título em Português", "title_english": "Title in English", "authors": ["John Smith"]}\n\n'
+        "EXAMPLE OUTPUT (English only):\n"
+        '{"title": "The Rise of International Law", "title_english": null, "authors": ["John Smith"]}\n'
+    )
+
+    raw = _call_llm(
+        system_prompt,
+        f"Below is the OCR text of the page. An image of the same page is also attached — use BOTH.\n\nARTICLE TEXT:\n-----------------\n{ocr_text}\n-----------------\nJSON Output:\n",
+        image_path=image_path
+    )
+
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError:
+        result = {"title": None, "title_english": None, "authors": None}
+
+    return result, raw
+
+
+
 def get_toc_articles(ocr_text, image_path=None):
     """
     Extract all articles from TOC with title, authors and page number.

@@ -14,7 +14,7 @@ if __name__ == "__main__":
     from source.find_page_offset import get_page_offset_from_split
     from source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
     from source.metadata_extractor import extract_metadata, find_title_page, find_editor_page, find_introduction_page
-    from source.scan_articles import scan_articles, scan_first_article, extract_article_doi, get_external_link
+    from source.scan_articles import scan_articles, scan_first_article, extract_article_doi, get_external_link, scan_articles_nonenglish
     from source.toc_checker import check_toc, check_toc_split_pages
     from source.llm import model_name, is_title_page, extract_page_issue_number, is_english_journal, is_english_toc_page, get_english_title_for_article, is_english_title, get_article_title_from_page
     from source.toc_extractor import get_toc_pages, extract_toc_articles
@@ -28,7 +28,7 @@ else:
     from .source.find_page_offset import get_page_offset_from_split
     from .source.initiateFiles import create_ocr_json, create_metadata_json, save_metadata_to_output
     from .source.metadata_extractor import extract_metadata, find_title_page, find_editor_page, find_introduction_page
-    from .source.scan_articles import scan_articles, scan_first_article, extract_article_doi, get_external_link
+    from .source.scan_articles import scan_articles, scan_first_article, extract_article_doi, get_external_link, scan_articles_nonenglish
     from .source.toc_checker import check_toc, check_toc_split_pages
     from .source.llm import model_name, is_title_page, extract_page_issue_number, is_english_journal, is_english_toc_page, get_english_title_for_article, is_english_title, get_article_title_from_page
     from .source.toc_extractor import get_toc_pages, extract_toc_articles
@@ -414,43 +414,17 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
             if editor_section:
                 metadata = _deduplicate_editor_in_sections(metadata, editor_title, save_path=metadata_filepath)
     
+    # if not isCalculated:
+    #     print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
+    #     metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
+
     if not isCalculated:
         print(f"\n⚠ No articles extracted from TOC. Falling back to sequential scan...")
-        metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
-
-        # ── For non-English journals, extract DOI from each article's first page ──
         if not isEnglish:
-            ocr_data = load_json(ocr_filepath)
-            entries  = ocr_data.get("entries", [])
-            updated  = False
+            metadata = scan_articles_nonenglish(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
+        else:
+            metadata = scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key)
 
-            for sec_key, section in metadata.get("sections", {}).items():
-                if section.get("type") in {"titlepage", "notes", "intro", "contents"}:
-                    continue
-                first_page = section.get("first_page")
-                if not first_page:
-                    continue
-
-                idx = first_page - 1
-                if idx < 0 or idx >= len(entries):
-                    continue
-
-                ocr_text = entries[idx].get("ocrText", "")
-                if not ocr_text:
-                    continue
-
-                doi_match = re.search(r'\b(10\.\d{4,}/[^\s]+)', ocr_text)
-                if doi_match:
-                    doi = doi_match.group(1).rstrip('.,;)')
-                    section["doi"] = doi
-                    external_link = get_external_link(doi)
-                    if external_link:
-                        section["external_url"] = external_link
-                    print(f"    ✓ DOI found for section {sec_key}: {doi}")
-                    updated = True
-
-            if updated:
-                save_json(metadata_filepath, metadata)
 
     # ----- END ----- 
 
@@ -461,6 +435,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
 
 
 def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume, metadata_filepath, ocr_filepath, isEnglish=True, isScanPages=True, prev_date=None):
+
     """
     Process a single issue when we already know its TOC page(s).
     

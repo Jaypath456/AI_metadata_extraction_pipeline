@@ -1,9 +1,10 @@
 import json
 from difflib import SequenceMatcher
+import re
 
 from .metadata_extractor import load_json, save_json 
 from .ocr import extract_text
-from .llm import is_new_article, extract_article_fields
+from .llm import is_new_article, extract_article_fields, is_english_title, get_article_title_from_page, extract_article_fields_non_english
 from .article_extractor import extract_article_doi, get_external_link
 from .verifier.verify_article_title import verify_article_title
 from .verifier.verify_article_authors import verify_article_authors 
@@ -241,6 +242,229 @@ def scan_articles(split_pages, page_offset, ocr_filepath, metadata_filepath, iss
     print(f"\n  {len(article_boundaries)} articles saved to: {metadata_filepath}")
 
     return metadata 
+
+
+def scan_articles_nonenglish(split_pages, page_offset, ocr_filepath, metadata_filepath, issue_key="-1"):
+    """
+    Like scan_articles but optimized for non-English journals.
+    
+    Key differences:
+    1. extract_article_fields returns both title (native) and title_english
+    2. Duplicate detection checks both native and English titles cross-language
+    3. If English title exists, store it as final title
+    4. Extracts DOI from first page via regex
+    """
+
+    ocr_data    = load_json(ocr_filepath)
+    entries     = ocr_data.get("entries", [])
+    total_pages = ocr_data.get("totalPages", len(entries))
+    metadata    = load_json(metadata_filepath)
+
+    start_page  = split_pages["start_page"]
+    end_page    = split_pages["end_page"]
+    start_index = start_page - 1
+    end_index   = end_page
+
+    article_boundaries = []
+
+    print(f"\n{'='*60}")
+    print(f"Sequential Article Scan — Non-English")
+    print(f"Starting from file position: {start_index + 1}")
+    print(f"Total pages to scan: {total_pages - start_index}")
+    print(f"{'='*60}\n")
+
+    # ── Phase 1: Detect article boundaries ──
+    print("Phase 1: Detecting article boundaries...\n")
+
+    for i in range(start_index, end_index):
+        if i >= len(entries):
+            print(f"Reached end of entries at index {i}. Stopping scan.")
+            break
+
+        entry     = entries[i]
+        file_name = entry.get("fileName", "")
+        ocr_text  = entry.get("ocrText", "")
+
+        if not ocr_text:
+            print(f"  Running OCR on {file_name}...")
+            ocr_text = extract_text(entry.get("filePath", ""), preprocess=True)
+            if not ocr_text.strip():
+                continue
+            entry["ocrText"] = ocr_text
+
+        result = is_new_article(ocr_text, image_path=entry.get("filePath"))
+
+        if result:
+            article_boundaries.append(i)
+            print(f"  OK New article detected at page {i + 1} ({file_name})")
+        else:
+            print(f"  - Page {i + 1} ({file_name}) — continuation")
+
+    save_json(ocr_filepath, ocr_data)
+
+    if not article_boundaries:
+        print("\n  WARN No articles detected.")
+        return metadata
+
+    print(f"\n  Detected {len(article_boundaries)} article(s)")
+
+    # ── Phase 1.5: Verify boundaries with bilingual duplicate detection ──
+    verified_boundaries     = []
+    verified_native_titles  = []
+    verified_english_titles = []
+    MAX_RETRIES = 3
+
+    for boundary in article_boundaries:
+        ocr_text  = entries[boundary].get("ocrText", "")
+        file_path = entries[boundary].get("filePath")
+
+        title_valid = False
+        extracted   = {}
+
+        for attempt in range(MAX_RETRIES):
+            extracted, raw = extract_article_fields_non_english(ocr_text, image_path=file_path)
+            title_valid, _ = verify_article_title(extracted.get("title"))
+            if title_valid:
+                break
+            print(f"  Attempt {attempt + 1}/{MAX_RETRIES} failed for page {boundary + 1}")
+
+        if title_valid:
+            native_title  = extracted.get("title", "") or ""
+            english_title = extracted.get("title_english", "") or ""
+
+            # ── Duplicate check against both native and English titles ──
+            is_dup = False
+            for prev_native, prev_english in zip(verified_native_titles, verified_english_titles):
+                if native_title and prev_native and _titles_are_duplicate(native_title, prev_native):
+                    is_dup = True; break
+                if english_title and prev_english and _titles_are_duplicate(english_title, prev_english):
+                    is_dup = True; break
+                if native_title and prev_english and _titles_are_duplicate(native_title, prev_english):
+                    is_dup = True; break
+                if english_title and prev_native and _titles_are_duplicate(english_title, prev_native):
+                    is_dup = True; break
+
+            if is_dup:
+                print(f"  SKIP Page {boundary + 1} — duplicate: '{native_title[:50]}'")
+                continue
+
+            verified_boundaries.append(boundary)
+            verified_native_titles.append(native_title)
+            verified_english_titles.append(english_title)
+            print(f"  OK Page {boundary + 1} — native: '{native_title[:40]}' | english: '{english_title[:40]}'")
+        else:
+            print(f"  NO Page {boundary + 1} filtered out (no valid title after {MAX_RETRIES} attempts)")
+
+    article_boundaries = verified_boundaries
+    print(f"\n  Verified {len(article_boundaries)} article(s)")
+
+    # ── Check if first article has English title — determines strategy ──
+    has_english = any(t for t in verified_english_titles if t and is_english_title(t))
+    print(f"  Journal has English titles: {has_english}")
+
+    # ── Phase 2: Extract data for each article ──
+    print(f"\nPhase 2: Extracting article data...\n")
+
+    section_offset = len(metadata.get("sections", {}))
+    print(f"  Existing sections: {section_offset} — articles will start from slot {section_offset + 1}")
+
+    MAX_RETRIES = 3
+
+    for i, start_idx in enumerate(article_boundaries):
+        if i < len(article_boundaries) - 1:
+            end_idx = article_boundaries[i + 1] - 1
+        else:
+            end_idx = end_index - 1
+
+        start_file  = start_idx + 1
+        end_file    = end_idx + 1
+        native_file = str(start_file - page_offset)
+
+        print(f"\n  [{i + 1}/{len(article_boundaries)}] Pages: {start_file} - {end_file}")
+
+        ocr_text  = entries[start_idx].get("ocrText", "")
+        file_path = entries[start_idx].get("filePath")
+
+        result = {"title": None, "title_english": None, "authors": None}
+
+        for attempt in range(MAX_RETRIES):
+            extracted, raw = extract_article_fields_non_english(ocr_text, image_path=file_path)
+
+            if not result["title"]:
+                title_val = extracted.get("title")
+                title_valid, _ = verify_article_title(title_val)
+                if title_valid:
+                    result["title"]         = title_val
+                    result["title_english"] = extracted.get("title_english")
+
+            if not result["authors"]:
+                authors_val = extracted.get("authors")
+                authors_valid, _ = verify_article_authors(authors_val)
+                if authors_valid:
+                    result["authors"] = authors_val
+
+            print(f"    Attempt {attempt + 1}/{MAX_RETRIES} — title: {result['title'] is not None} | authors: {result['authors'] is not None}")
+
+            if result["title"] and result["authors"]:
+                break
+
+        # ── Determine final title ──
+        native_title  = result.get("title") or ""
+        english_title = result.get("title_english") or (verified_english_titles[i] if i < len(verified_english_titles) else "")
+
+        if english_title and is_english_title(english_title):
+            final_title = english_title
+            print(f"    Using English title: '{final_title[:60]}'")
+        elif has_english and native_title and not is_english_title(native_title):
+            # Fall back to page scan for English title
+            print(f"    Scanning page for English title...")
+            page_title = get_article_title_from_page(ocr_text=ocr_text, image_path=file_path)
+            if page_title and is_english_title(page_title):
+                final_title = page_title
+                print(f"    ✓ English title from page: '{final_title[:60]}'")
+            else:
+                final_title = native_title
+                print(f"    No English title found — keeping native")
+        else:
+            final_title = native_title
+
+        print(f"    Title: {str(final_title)[:60]}")
+        print(f"    Authors: {result.get('authors', 'N/A')}")
+
+        # ── Extract DOI via regex ──
+        doi          = ""
+        external_url = ""
+        doi_match    = re.search(r'\b(10\.\d{4,}/[^\s]+)', ocr_text or "")
+        if doi_match:
+            doi = doi_match.group(1).rstrip('.,;)')
+            ext = get_external_link(doi)
+            if ext:
+                external_url = ext
+            print(f"    ✓ DOI: {doi}")
+
+        metadata["pages"].append({
+            "id":     i + 1 + section_offset,
+            "native": native_file
+        })
+
+        section = {
+            "title":             final_title,
+            "doi":               doi,
+            "external_url":      external_url,
+            "authors":           result.get("authors") or [],
+            "first_page":        start_file,
+            "last_page":         end_file,
+            "first_page_native": start_file - page_offset,
+            "last_page_native":  end_file - page_offset,
+            "issue":             issue_key
+        }
+
+        metadata["sections"][str(i + 1 + section_offset)] = section
+
+    save_json(metadata_filepath, metadata)
+    print(f"\n  {len(article_boundaries)} articles saved to: {metadata_filepath}")
+
+    return metadata
 
 
 def scan_first_article(split_pages, page_offset, ocr_filepath, max_pages=50):
