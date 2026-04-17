@@ -435,7 +435,7 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
             if is_duplicate:
                 print(f"  Skipping duplicate: '{toc_raw_title}' matched existing editor section.")
                 
-                toc_page = a.get("page")
+                toc_page = int(a.get("page")) if a.get("page") is not None else None 
                 if toc_page is not None:
                     # Update local tracker
                     editor_section["first_page_native"] = toc_page
