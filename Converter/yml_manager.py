@@ -444,6 +444,9 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
                 "orcid":         normalize_text_list(sec.get("orcid", [])),
                 "first_page":    sec.get("first_page"),
                 "last_page":     sec.get("last_page"),
+                # Store native page values for shared-page detection
+                "first_page_native": raw_first_page_native,
+                "last_page_native":  raw_last_page_native,
             })
 
     else:
@@ -479,6 +482,8 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
                 "orcid":         normalize_text_list(sec.get("orcid", [])),
                 "first_page":    None,
                 "last_page":     None,
+                "first_page_native": None,
+                "last_page_native":  None,
             })
 
     return records
@@ -598,8 +603,15 @@ def build_sections(article_records, input_json):
 
 
 # ---------------------------------------------------------------------------
-# Page assignment — Fixed with unified sorted blocks
+# Page assignment — with shared-page anomaly handling
 # ---------------------------------------------------------------------------
+
+def _try_int(val):
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
 
 def update_pages_sections(
     structure_pages: list,
@@ -647,7 +659,11 @@ def update_pages_sections(
             if "new_sid" in rec and rec.get("first_page") is not None:
                 blocks.append({
                     "fp": rec["first_page"],
-                    "section": [rec["new_sid"], volume_sid]
+                    "lp": rec.get("last_page"),
+                    "lp_native": _try_int(rec.get("last_page_native")),
+                    "fp_native": _try_int(rec.get("first_page_native")),
+                    "section": [rec["new_sid"], volume_sid],
+                    "new_sid": rec["new_sid"],
                 })
 
         if toc_sid is not None:
@@ -671,18 +687,80 @@ def update_pages_sections(
                 )
                 blocks.append({
                     "fp": toc_fp,
-                    "section": toc_section
+                    "lp": None,
+                    "lp_native": None,
+                    "fp_native": None,
+                    "section": toc_section,
+                    "new_sid": toc_sid,
                 })
 
         for rec in (editor_recs + article_recs_i):
             if "new_sid" in rec and rec.get("first_page") is not None:
                 blocks.append({
                     "fp": rec["first_page"],
-                    "section": [rec["new_sid"], issue_sid, volume_sid]
+                    "lp": rec.get("last_page"),
+                    "lp_native": _try_int(rec.get("last_page_native")),
+                    "fp_native": _try_int(rec.get("first_page_native")),
+                    "section": [rec["new_sid"], issue_sid, volume_sid],
+                    "new_sid": rec["new_sid"],
                 })
 
     blocks.sort(key=lambda x: x["fp"])
 
+    # ------------------------------------------------------------------
+    # Build a page_id -> native mapping from structure pages, for
+    # shared-page detection (we need to find the page_id that corresponds
+    # to the shared native page number).
+    # ------------------------------------------------------------------
+    pageid_to_native = {}
+    for page in pages:
+        native_val = _try_int(page.get("native"))
+        if native_val is not None:
+            pageid_to_native[page["id"]] = native_val
+
+    # native -> list of page_ids (usually one-to-one, but be safe)
+    native_to_pageids = {}
+    for pid, nat in pageid_to_native.items():
+        native_to_pageids.setdefault(nat, []).append(pid)
+
+    # ------------------------------------------------------------------
+    # Detect shared-page pairs:
+    # A shared page exists when block[i].lp_native == block[i+1].fp_native
+    # AND both are valid integers.
+    # shared_page_id_overrides maps page_id -> special combined section list.
+    # ------------------------------------------------------------------
+    shared_page_overrides = {}  # page_id -> section list
+
+    for i in range(len(blocks) - 1):
+        curr = blocks[i]
+        nxt  = blocks[i + 1]
+
+        curr_lp_native = curr.get("lp_native")
+        nxt_fp_native  = nxt.get("fp_native")
+
+        if (
+            curr_lp_native is not None
+            and nxt_fp_native is not None
+            and curr_lp_native == nxt_fp_native
+        ):
+            # The shared page's page_id is blocks[i+1]["fp"] (the first_page of next article)
+            shared_pid = nxt["fp"]
+
+            # Combined section: [next_sid, curr_sid, issue_sid, volume_sid]
+            # We derive issue_sid and volume_sid from the next block's section tail
+            next_section = nxt["section"]
+            curr_section = curr["section"]
+
+            # next_section = [next_sid, issue_sid, volume_sid]  (or similar)
+            # curr_section = [curr_sid, issue_sid, volume_sid]
+            # Combined = [next_sid, curr_sid] + tail of next_section (issue+volume)
+            combined = [next_section[0], curr_section[0]] + list(next_section[1:])
+
+            shared_page_overrides[shared_pid] = combined
+
+    # ------------------------------------------------------------------
+    # Assign sections to pages
+    # ------------------------------------------------------------------
     for i, block in enumerate(blocks):
         fp = block["fp"]
         next_fp = blocks[i + 1]["fp"] if i + 1 < len(blocks) else max_page_id + 1
@@ -692,7 +770,10 @@ def update_pages_sections(
         for pid in range(fp, lp + 1):
             if pid not in pageid_to_idx:
                 continue
-            assign(pages[pageid_to_idx[pid]], block["section"])
+            if pid in shared_page_overrides:
+                assign(pages[pageid_to_idx[pid]], shared_page_overrides[pid])
+            else:
+                assign(pages[pageid_to_idx[pid]], block["section"])
 
     # Forward-fill: pages after the last block that have no section
     last_section = []
