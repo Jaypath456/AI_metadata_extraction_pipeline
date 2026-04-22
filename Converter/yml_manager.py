@@ -172,6 +172,87 @@ def normalize_text_list(values):
     return cleaned
 
 
+# ---------------------------------------------------------------------------
+# Title and name casing helpers
+# ---------------------------------------------------------------------------
+
+_TITLE_MINOR_WORDS = frozenset({
+    # articles
+    'a', 'an', 'the',
+    # coordinating conjunctions
+    'and', 'but', 'or', 'nor', 'for', 'so', 'yet',
+    # short prepositions
+    'at', 'by', 'in', 'of', 'on', 'to', 'up', 'as', 'via', 'per',
+})
+
+
+def _is_all_caps(text: str) -> bool:
+    """Return True when ≥80% of alphabetic characters are uppercase."""
+    alpha = [c for c in text if c.isalpha()]
+    if not alpha:
+        return False
+    return sum(1 for c in alpha if c.isupper()) / len(alpha) >= 0.8
+
+
+def _cap_word(word: str) -> str:
+    """Capitalise one word, handling hyphens (e.g. CROSS-BORDER → Cross-Border)."""
+    if '-' in word:
+        return '-'.join(_cap_word(part) for part in word.split('-'))
+    if not word:
+        return word
+    return word[0].upper() + word[1:].lower()
+
+
+def apply_title_case(text: str) -> str:
+    """Convert an all-caps journal title to proper title case.
+
+    Rules (Chicago / APA style):
+    - First and last word always capitalised.
+    - Minor words (articles, short prepositions, coordinating conjunctions)
+      lowercased unless they are the first or last word.
+    - First word after a colon, em-dash, question mark, or exclamation mark
+      is always capitalised.
+    - Already-mixed-case strings are returned unchanged.
+    """
+    if not _is_all_caps(text):
+        return text
+
+    words = text.split()
+    if not words:
+        return text
+
+    result = []
+    force_cap = True  # always capitalise the first word
+
+    for i, word in enumerate(words):
+        is_last = (i == len(words) - 1)
+        # Strip leading/trailing punctuation to identify the bare word
+        bare = re.sub(r'^[^a-zA-Z]+|[^a-zA-Z]+$', '', word).lower()
+
+        if force_cap or is_last or bare not in _TITLE_MINOR_WORDS:
+            result.append(_cap_word(word))
+        else:
+            result.append(word.lower())
+
+        # Capitalise the next word if this one ends with : — ? !
+        force_cap = bool(re.search(r'[:\u2014?!]$', word))
+
+    return ' '.join(result)
+
+
+def apply_name_case(name: str) -> str:
+    """Convert an all-caps author name to proper name case.
+
+    Handles 'LAST, FIRST' format as well as plain 'FIRSTNAME LASTNAME'.
+    Already-mixed-case names are returned unchanged.
+    """
+    if not _is_all_caps(name):
+        return name
+    # Apply title() per comma-separated part so 'AFAKO, BARNEY' → 'Afako, Barney'
+    parts = name.split(',')
+    return ', '.join(part.strip().title() for part in parts)
+
+
 def is_toc_enabled(input_json):
     toc_value = input_json.get("TOC", False)
     if isinstance(toc_value, str):
@@ -207,23 +288,39 @@ def _is_editor_type(rec: dict) -> bool:
     """Return True for editor/notes sections that go after TOC but before articles."""
     if rec.get("type") == "notes":
         return True
-        
+
     desc = (rec.get("description") or "").lower()
-    # \beditor matches 'editor' at a word boundary (prevents matching 'intercreditor')
     if re.search(r'\beditor', desc):
         return True
-        
+
     title = (rec.get("title") or "").lower()
     if re.search(r'\beditor', title):
         return True
-        
+
     return False
+
+
+def _source_to_ai_fields(source: str) -> tuple:
+    """Map a source string to (ainame, aiscore).
+
+    crossref   -> ("crossref",   100)
+    llm        -> ("llm",         85)
+    webscraper -> ("webscraper",  50)
+    """
+    if source == "crossref":
+        return "crossref", 100
+    elif source == "llm":
+        return "llm", 85
+    else:
+        return "webscraper", 50
 
 
 def build_empty_section(template=None):
     base = {
         "citation": "",
         "countries": [],
+        "ainame": "",
+        "aiscore": 0,
         "country_code": " ",
         "creator": [],
         "date": "",
@@ -352,11 +449,11 @@ def is_probably_noncontent(title):
 def build_creator_list(sec):
     creators = normalize_text_list(sec.get("creator", []))
     if creators:
-        return creators
+        return [apply_name_case(n) for n in creators]
 
     authors = normalize_text_list(sec.get("authors", []))
     if authors:
-        return authors
+        return [apply_name_case(n) for n in authors]
 
     author_items = []
     for key, value in sec.items():
@@ -366,7 +463,7 @@ def build_creator_list(sec):
             author_items.append((idx, normalize_text(value)))
 
     author_items.sort(key=lambda x: x[0])
-    return [value for _, value in author_items if value]
+    return [apply_name_case(value) for _, value in author_items if value]
 
 
 def detect_new_json_format(input_json):
@@ -407,7 +504,7 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
 
     if use_new_format:
         for old_sid_str, sec in ordered_section_items:
-            title_raw = normalize_text(sec.get("title", ""))
+            title_raw = apply_title_case(normalize_text(sec.get("title", "")))
             if skip_probable_matter and is_probably_noncontent(title_raw):
                 continue
 
@@ -444,9 +541,10 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
                 "orcid":         normalize_text_list(sec.get("orcid", [])),
                 "first_page":    sec.get("first_page"),
                 "last_page":     sec.get("last_page"),
-                # Store native page values for shared-page detection
                 "first_page_native": raw_first_page_native,
                 "last_page_native":  raw_last_page_native,
+                # --- source field for ainame/aiscore derivation ---
+                "source":        normalize_text(sec.get("source", "")),
             })
 
     else:
@@ -457,7 +555,7 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
             page_obj = json_pages[idx]
             old_sid_str, sec = ordered_section_items[idx]
 
-            title_raw = normalize_text(sec.get("title", ""))
+            title_raw = apply_title_case(normalize_text(sec.get("title", "")))
             if skip_probable_matter and is_probably_noncontent(title_raw):
                 continue
 
@@ -484,6 +582,8 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
                 "last_page":     None,
                 "first_page_native": None,
                 "last_page_native":  None,
+                # --- source field for ainame/aiscore derivation ---
+                "source":        normalize_text(sec.get("source", "")),
             })
 
     return records
@@ -502,7 +602,6 @@ def build_sections(article_records, input_json):
         ik = rec.get("issue_key", unique_issues[0])
         records_by_issue.setdefault(ik, []).append(rec)
 
-    # Sort each issue's records by first_page ascending before assigning sids
     for ik in records_by_issue:
         records_by_issue[ik].sort(key=lambda r: r.get("first_page") or 0)
 
@@ -535,6 +634,9 @@ def build_sections(article_records, input_json):
                 new_sec["date"] = rec["date"]
             if rec["release_date"]:
                 new_sec["release_date"] = rec["release_date"]
+            ainame, aiscore = _source_to_ai_fields(rec.get("source", ""))
+            new_sec["ainame"]  = ainame
+            new_sec["aiscore"] = aiscore
             new_sections[next_sid] = new_sec
             next_sid += 1
 
@@ -565,6 +667,9 @@ def build_sections(article_records, input_json):
                 new_sec["date"] = rec["date"]
             if rec["release_date"]:
                 new_sec["release_date"] = rec["release_date"]
+            ainame, aiscore = _source_to_ai_fields(rec.get("source", ""))
+            new_sec["ainame"]  = ainame
+            new_sec["aiscore"] = aiscore
             new_sections[next_sid] = new_sec
             next_sid += 1
 
@@ -585,6 +690,9 @@ def build_sections(article_records, input_json):
                 new_sec["date"] = rec["date"]
             if rec["release_date"]:
                 new_sec["release_date"] = rec["release_date"]
+            ainame, aiscore = _source_to_ai_fields(rec.get("source", ""))
+            new_sec["ainame"]  = ainame
+            new_sec["aiscore"] = aiscore
             new_sections[next_sid] = new_sec
             next_sid += 1
 
@@ -707,29 +815,17 @@ def update_pages_sections(
 
     blocks.sort(key=lambda x: x["fp"])
 
-    # ------------------------------------------------------------------
-    # Build a page_id -> native mapping from structure pages, for
-    # shared-page detection (we need to find the page_id that corresponds
-    # to the shared native page number).
-    # ------------------------------------------------------------------
     pageid_to_native = {}
     for page in pages:
         native_val = _try_int(page.get("native"))
         if native_val is not None:
             pageid_to_native[page["id"]] = native_val
 
-    # native -> list of page_ids (usually one-to-one, but be safe)
     native_to_pageids = {}
     for pid, nat in pageid_to_native.items():
         native_to_pageids.setdefault(nat, []).append(pid)
 
-    # ------------------------------------------------------------------
-    # Detect shared-page pairs:
-    # A shared page exists when block[i].lp_native == block[i+1].fp_native
-    # AND both are valid integers.
-    # shared_page_id_overrides maps page_id -> special combined section list.
-    # ------------------------------------------------------------------
-    shared_page_overrides = {}  # page_id -> section list
+    shared_page_overrides = {}
 
     for i in range(len(blocks) - 1):
         curr = blocks[i]
@@ -743,24 +839,15 @@ def update_pages_sections(
             and nxt_fp_native is not None
             and curr_lp_native == nxt_fp_native
         ):
-            # The shared page's page_id is blocks[i+1]["fp"] (the first_page of next article)
             shared_pid = nxt["fp"]
 
-            # Combined section: [next_sid, curr_sid, issue_sid, volume_sid]
-            # We derive issue_sid and volume_sid from the next block's section tail
             next_section = nxt["section"]
             curr_section = curr["section"]
 
-            # next_section = [next_sid, issue_sid, volume_sid]  (or similar)
-            # curr_section = [curr_sid, issue_sid, volume_sid]
-            # Combined = [next_sid, curr_sid] + tail of next_section (issue+volume)
             combined = [next_section[0], curr_section[0]] + list(next_section[1:])
 
             shared_page_overrides[shared_pid] = combined
 
-    # ------------------------------------------------------------------
-    # Assign sections to pages
-    # ------------------------------------------------------------------
     for i, block in enumerate(blocks):
         fp = block["fp"]
         next_fp = blocks[i + 1]["fp"] if i + 1 < len(blocks) else max_page_id + 1
@@ -775,7 +862,6 @@ def update_pages_sections(
             else:
                 assign(pages[pageid_to_idx[pid]], block["section"])
 
-    # Forward-fill: pages after the last block that have no section
     last_section = []
     for page in pages:
         if page.get("section"):
@@ -783,8 +869,6 @@ def update_pages_sections(
         elif last_section:
             assign(page, last_section)
 
-    # Backward-fill: pages before the first block that have no section
-    # (or only have [volume_sid]) get the first assigned section
     first_section = []
     for page in reversed(pages):
         sec = page.get("section", [])
