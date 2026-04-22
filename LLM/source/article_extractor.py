@@ -371,6 +371,18 @@ def _clean_editor_title(raw_title):
     return raw_title_stripped, ""
 
 
+import re
+
+def normalize_author(name: str) -> str:
+    """Remove parenthetical parts from author names e.g. '(Nguyen), Chloe Wallace' → 'Chloe Wallace'"""
+    if not name:
+        return name
+    # Remove leading parenthetical: "(Nguyen), Chloe Wallace" → "Chloe Wallace"
+    name = re.sub(r'^\([^)]*\),?\s*', '', name).strip()
+    # Remove trailing parenthetical: "Chloe Wallace (Nguyen)" → "Chloe Wallace"
+    name = re.sub(r'\s*\([^)]*\)\s*$', '', name).strip()
+    return name
+
 def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key="-1", editor_section=None):
 
     metadata = load_json(metadata_filepath)
@@ -502,7 +514,8 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
         section_key = str(section_offset + i + 1)
         section = {
             "title":        article.get("title", "") or "",
-            "authors":      article.get("authors", []) or [],
+            # "authors":      article.get("authors", []) or [],
+            "authors": [normalize_author(a) for a in (article.get("authors") or []) if a],
             "doi":          article.get("doi", "") or "",
             "external_url": article.get("external_url", "") or "",
             "first_page": start_file, 
