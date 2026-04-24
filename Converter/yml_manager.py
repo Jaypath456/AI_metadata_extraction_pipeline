@@ -252,6 +252,10 @@ def apply_name_case(name: str) -> str:
     parts = name.split(',')
     return ', '.join(part.strip().title() for part in parts)
 
+def _journal_name_has_issue(journal_name: str) -> bool:
+
+    return bool(re.fullmatch(r"[a-zA-Z]+\d+[a-zA-Z]+\d+", journal_name))
+
 
 def is_toc_enabled(input_json):
     toc_value = input_json.get("TOC", False)
@@ -589,7 +593,7 @@ def build_article_records_from_json(input_json, skip_probable_matter=True):
     return records
 
 
-def build_sections(article_records, input_json):
+def build_sections(article_records, input_json, skip_issue_section=False):
     unique_issues = collect_unique_issues(input_json)
 
     volume_sid = VOLUME_SECTION_ID
@@ -640,10 +644,13 @@ def build_sections(article_records, input_json):
             new_sections[next_sid] = new_sec
             next_sid += 1
 
-        issue_key_to_sid[issue_key] = next_sid
-        new_sections[next_sid] = build_issue_section(issue_key, input_json, volume_sid)
-        issue_sid = next_sid
-        next_sid += 1
+        if skip_issue_section:
+            issue_sid = volume_sid
+        else:
+            issue_key_to_sid[issue_key] = next_sid
+            new_sections[next_sid] = build_issue_section(issue_key, input_json, volume_sid)
+            issue_sid = next_sid
+            next_sid += 1
 
         if is_toc_enabled_for_issue(input_json, issue_key):
             issue_key_to_toc_sid[issue_key] = next_sid
@@ -705,6 +712,7 @@ def build_sections(article_records, input_json):
         "toc": first_toc_sid,
         "article_start": volume_sid + 1,
         "unique_issues": unique_issues,
+        "skip_issue_section": skip_issue_section,
     }
 
     return new_sections, section_meta
@@ -734,6 +742,7 @@ def update_pages_sections(
         return pages
 
     volume_sid = section_meta["volume"]
+    skip_issue_section = section_meta.get("skip_issue_section", False)
     pageid_to_idx = {page["id"]: i for i, page in enumerate(pages)}
 
     def safe_int(val):
@@ -753,7 +762,7 @@ def update_pages_sections(
     blocks = []
 
     for issue_key in unique_issues:
-        issue_sid = section_meta["issue_key_to_sid"].get(issue_key)
+        issue_sid = section_meta["issue_key_to_sid"].get(issue_key, volume_sid)
         toc_sid   = section_meta["issue_key_to_toc_sid"].get(issue_key)
 
         issue_recs = records_by_issue.get(issue_key, [])
@@ -788,11 +797,14 @@ def update_pages_sections(
                 toc_fp = min(toc_page_ids)
                 toc_sec = new_sections.get(toc_sid, new_sections.get(str(toc_sid), {}))
                 toc_insection = toc_sec.get("insection")
-                toc_section = (
-                    [toc_sid, issue_sid, volume_sid]
-                    if toc_insection != volume_sid
-                    else [toc_sid, volume_sid]
-                )
+                if skip_issue_section:
+                    toc_section = [toc_sid, volume_sid]
+                else:
+                    toc_section = (
+                        [toc_sid, issue_sid, volume_sid]
+                        if toc_insection != volume_sid
+                        else [toc_sid, volume_sid]
+                    )
                 blocks.append({
                     "fp": toc_fp,
                     "lp": None,
@@ -804,12 +816,16 @@ def update_pages_sections(
 
         for rec in (editor_recs + article_recs_i):
             if "new_sid" in rec and rec.get("first_page") is not None:
+                if skip_issue_section:
+                    sec_list = [rec["new_sid"], volume_sid]
+                else:
+                    sec_list = [rec["new_sid"], issue_sid, volume_sid]
                 blocks.append({
                     "fp": rec["first_page"],
                     "lp": rec.get("last_page"),
                     "lp_native": _try_int(rec.get("last_page_native")),
                     "fp_native": _try_int(rec.get("first_page_native")),
-                    "section": [rec["new_sid"], issue_sid, volume_sid],
+                    "section": sec_list,
                     "new_sid": rec["new_sid"],
                 })
 
@@ -880,7 +896,7 @@ def update_pages_sections(
     return pages
 
 
-def build_output(input_json, structure_yml, skip_probable_matter=True):
+def build_output(input_json, structure_yml, skip_probable_matter=True, skip_issue_section=False):
     output = deepcopy(structure_yml)
 
     structure_pages = output.get("pages", [])
@@ -892,7 +908,9 @@ def build_output(input_json, structure_yml, skip_probable_matter=True):
         skip_probable_matter=skip_probable_matter,
     )
 
-    new_sections, section_meta = build_sections(article_records, input_json)
+    new_sections, section_meta = build_sections(article_records,input_json,
+        skip_issue_section=skip_issue_section,
+    )
     unique_issues = section_meta["unique_issues"]
 
     new_pages = update_pages_sections(
@@ -949,6 +967,10 @@ def process_one_json(json_filename: str, keep_probable_matter: bool = False):
         logging.warning(msg)
         return None
 
+    skip_issue = not _journal_name_has_issue(journal_name)
+    if skip_issue:
+        logging.info("Journal '%s' is a 2-part name — issue section will be skipped.", journal_name)
+
     try:
         input_json    = load_json(json_path)
         structure_yml = load_yaml(structure_path)
@@ -960,6 +982,7 @@ def process_one_json(json_filename: str, keep_probable_matter: bool = False):
             input_json=input_json,
             structure_yml=structure_yml,
             skip_probable_matter=not keep_probable_matter,
+            skip_issue_section=skip_issue,
         )
 
         save_yaml(output, output_path, date_years=date_years)
