@@ -383,7 +383,37 @@ def normalize_author(name: str) -> str:
     name = re.sub(r'\s*\([^)]*\)\s*$', '', name).strip()
     return name
 
-def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key="-1", editor_section=None):
+def get_file_page_from_native(native_page, structure_path):
+    """
+    Looks up the file page id for a given native page number from structure.yml.
+    
+    Args:
+        native_page: native printed page number (int or str)
+        structure_path: path to structure.yml
+        
+    Returns:
+        int: file page id, or None if not found
+    """
+    import yaml
+    import os
+
+    if not os.path.exists(structure_path):
+        return None
+
+    with open(structure_path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+
+    pages = data.get("pages", [])
+    target = str(native_page).strip()
+
+    for page in pages:
+        if str(page.get("native", "")).strip() == target:
+            return page["id"]
+
+    return None
+
+
+def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key="-1", editor_section=None, structure_path=None):
 
     metadata = load_json(metadata_filepath)
 
@@ -497,9 +527,30 @@ def process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata
     for i, article in enumerate(articles):
         native_page = str(article.get("page", ""))
 
-        start_file = int(article.get("page", 0)) + page_offset
+        # start_file = int(article.get("page", 0)) + page_offset
+        # if i < len(articles) - 1:
+        #     end_file = int(articles[i + 1].get("page", 0)) + page_offset - 1
+        # else:
+        #     end_file = end_page
+        # ── Try to get exact file page from structure.yml ──
+        start_file = None
+        if structure_path:
+            start_file = get_file_page_from_native(native_page, structure_path)
+
+        # Fallback to page_offset if not found in structure
+        if start_file is None:
+            start_file = int(article.get("page", 0)) + page_offset
+
+        # end_file from next article's start or end_page
         if i < len(articles) - 1:
-            end_file = int(articles[i + 1].get("page", 0)) + page_offset - 1
+            next_native = str(articles[i + 1].get("page", ""))
+            end_file = None
+            if structure_path:
+                next_file = get_file_page_from_native(next_native, structure_path)
+                if next_file:
+                    end_file = next_file - 1
+            if end_file is None:
+                end_file = int(articles[i + 1].get("page", 0)) + page_offset - 1
         else:
             end_file = end_page
 

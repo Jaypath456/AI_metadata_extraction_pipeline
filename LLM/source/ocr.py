@@ -233,20 +233,20 @@ def extract_text(image_input, preprocess=False) -> str:
     global ocr_in_tokens, ocr_out_tokens, ocr_calls, ocr_calls_fails
 
     # Tesseract check for empty page 
-    # ocr_output = extract_text_tesseract(image_input, preprocess=preprocess)
+    ocr_output = extract_text_tesseract(image_input, preprocess=preprocess)
     
-    # if not ocr_output.strip():
-    #     print("    Tesseract OCR returned empty text, falling back.") 
-    #     return ocr_output 
+    if not ocr_output.strip():
+        print("    Tesseract OCR returned empty text, falling back.") 
+        return ocr_output 
     
     
-    # scrap = is_scrap_ocr(ocr_output)
-    # print(f"    Scrap detection: {scrap}")  
+    scrap = is_scrap_ocr(ocr_output)
+    print(f"    Scrap detection: {scrap}")  
 
-    # if scrap: 
-    #     print("    Tesseract OCR output looks like scrap, falling back to vision LLM.")  
-    # else: 
-    #     return ocr_output 
+    if scrap: 
+        print("    Tesseract OCR output looks like scrap, falling back to vision LLM.")  
+    else: 
+        return ocr_output 
     
     # print(ocr_output) 
     # if not ocr_output.strip():
@@ -320,9 +320,9 @@ def extract_text(image_input, preprocess=False) -> str:
     except Exception as e:
         log_error("OCR", "OCR failed", image=str(image_input), journal=_current_journal, details=str(e))
         print(f"    OCR error: {e}") 
-        # return ocr_output 
         ocr_calls_fails += 1 
-        return extract_text_tesseract(image_input, preprocess=preprocess)
+        return ocr_output 
+        # return extract_text_tesseract(image_input, preprocess=preprocess)
 
 
 if __name__ == "__main__":

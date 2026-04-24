@@ -406,7 +406,7 @@ def ocr_pipeline_articles_metadata(base_folder, split_pages, volume, metadata_fi
             articles = enrich_articles_with_english_titles(articles, page_offset, ocr_filepath)
 
         if articles:
-            metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section)
+            metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section, structure_path=os.path.join(base_folder, "structure.yml"))
             isCalculated = True
 
             # ── Deduplicate editor if TOC listed it as an article ──
@@ -526,7 +526,7 @@ def _process_issue_with_toc(base_folder, split_pages, toc_pages, volume, metadat
             articles = enrich_articles_with_english_titles(articles, page_offset, ocr_filepath)
 
     if articles:
-        metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section)
+        metadata = process_articles_toc(articles, page_offset, end_page, ocr_filepath, metadata_filepath, issue_key, editor_section, structure_path=os.path.join(base_folder, "structure.yml"))
         isCalculated = True
 
         # ── Deduplicate editor if TOC listed it as an article ──
